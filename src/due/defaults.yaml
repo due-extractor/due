@@ -154,3 +154,15 @@ integrity:
     max_rejected_ratio: { value: 0.01, action: fail }
   incremental:
     max_rejected_ratio: { value: 0.01, action: fail }
+
+# Engine tuning that is not part of the user-facing spec. Still configuration, never code literals
+# (ADR-011). Changing these is a DUE release decision, not a per-project setting.
+internal:
+  http:
+    user_agent: "due/{version}"
+    ratelimit_remaining_fraction: 0.05   # pause when X-RateLimit-Remaining falls below 5% of the limit
+    retry_after_max: 15m                 # never sleep longer than this for one Retry-After / reset
+    oauth2_expiry_skew: 30s              # refresh OAuth2 tokens this long before they expire
+    oauth2_default_ttl: 1h               # token lifetime when the server sends no expires_in
+    error_body_chars: 300                # response text kept in error messages (redacted)
+    circuit_half_open_trials: 1          # trial requests allowed after the cooldown

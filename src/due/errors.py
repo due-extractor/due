@@ -81,3 +81,57 @@ class MissingExtra(DueError):
             f"{feature} needs the optional extra '{extra}'. Install it with:\n"
             f'  pipx inject due "due[{extra}]"   (or: pip install "due[{extra}]")'
         )
+
+
+# ---------------------------------------------------------------- HTTP (M2)
+
+
+@dataclass(frozen=True)
+class RequestSummary:
+    """Redacted description of a request, safe for logs and error messages."""
+
+    method: str
+    url: str
+    status: int | None = None
+
+    def __str__(self) -> str:
+        return f"{self.method} {self.url}" + (f" → {self.status}" if self.status is not None else "")
+
+
+class HttpError(DueError):
+    """Base for HTTP failures; always carries a redacted request summary."""
+
+    def __init__(self, message: str, request: RequestSummary | None = None, attempts: int = 1) -> None:
+        self.request = request
+        self.attempts = attempts
+        where = f" [{request}]" if request else ""
+        super().__init__(f"{message}{where}")
+
+
+class TransientHTTPError(HttpError):
+    """Retryable failure (timeout, connection, 408/429/5xx) that exhausted its retries."""
+
+
+class ClientHTTPError(HttpError):
+    """Non-retryable 4xx response."""
+
+
+class AuthError(HttpError):
+    """401/403 that persisted after one credential refresh."""
+
+
+class CircuitOpenError(HttpError):
+    """The host's circuit breaker is open; requests fail fast until the cooldown ends."""
+
+
+class LimitExceeded(DueError):
+    """A safety limit (max_requests, max_pages, max_records, max_runtime) was reached (exit 3)."""
+
+    def __init__(self, limit: str, value: object) -> None:
+        self.limit = limit
+        self.value = value
+        super().__init__(f"safety limit reached: {limit} = {value}; stopping cleanly without committing")
+
+
+class HookError(DueError):
+    """A user hook could not be loaded or raised an error."""

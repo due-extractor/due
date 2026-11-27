@@ -268,7 +268,7 @@ release: delete lock.json if owner matches
   - When `X-RateLimit-Remaining` drops below 5% of the limit, DUE pauses until `X-RateLimit-Reset`.
   - `Retry-After` (seconds or an HTTP date) always wins.
   - The body `backoff_field` holds new requests for that many seconds.
-- **Retry:** decorrelated full jitter, `sleep = min(max, random(initial, prev*3))`. Only errors classified as retryable are retried (§6). Every attempt counts against `limits.max_requests`.
+- **Retry (as built in M2):** capped exponential backoff, `base = min(max, initial × multiplier^(n−1))`, with jitter `full` = random(0, base), `equal` = base/2 + random(0, base/2), or `none` = base. A server `Retry-After` raises the wait to at least that value, capped by `internal.http.retry_after_max`. In adaptive mode the rate limiter's hold and the backoff overlap rather than add up. HTTP 429 doesn't count towards the circuit breaker. Only errors classified as retryable are retried (§6). Every attempt counts against `limits.max_requests`.
 - **Circuit breaker:** after N consecutive failures per host, the circuit opens and requests fail fast for the cooldown. Then it goes half-open and tries one request.
 
 ### 4.8 Integrity evaluation (after the unit, before commit)

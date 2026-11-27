@@ -19,7 +19,9 @@
 - `due --version`
 - All defaults live in [`src/due/defaults.yaml`](src/due/defaults.yaml) (ADR-011). Override project settings with `DUE__SECTION__KEY=value`.
 
-Extraction itself (HTTP, pagination, sinks) arrives in milestones M2 to M4, towards release 0.1.
+**M2 (HTTP core) is built.** It's a resilient async client: every auth type (API key, bearer, basic, OAuth2 client credentials, login chains, Python hooks), token-bucket and adaptive rate limiting (Retry-After, X-RateLimit-*, body backoff), retries with jittered backoff, a circuit breaker, safety limits, ETag/Last-Modified requests, corporate CA bundles, mTLS, proxies and optional HTTP/2. Secrets are redacted from every error.
+
+Pagination and sources (M3) and the lake sinks (M4) come next, towards release 0.1.
 
 ## Try it
 ```powershell
@@ -35,6 +37,7 @@ uv run ruff format src tests tools; uv run ruff check src tests tools
 uv run mypy src tools
 uv run python tools/check_hardcoding.py
 uv run pytest --cov
+uv run pytest -m live          # real public APIs (httpbin chaos tests); nightly in CI
 ```
 CI runs the same gates on Windows, macOS and Linux with Python 3.12 and 3.14 ([ci.yml](.github/workflows/ci.yml)).
 

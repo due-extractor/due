@@ -24,6 +24,7 @@
 | `parquet` | pyarrow |
 | `avro` | fastavro |
 | `xml` | lxml (full XPath, faster streaming parse) |
+| `http2` | httpx[http2] (h2). `network.http2: true` means "use HTTP/2 when this extra is installed" |
 | `excel` | openpyxl |
 | `zstd` | zstandard |
 | `query` | duckdb |

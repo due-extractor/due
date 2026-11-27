@@ -92,6 +92,7 @@ class SecretResolver:
         self._defaults = dict(defaults or {})
         self._providers = {**DEFAULT_PROVIDERS, **(providers or {})}
         self._cache: dict[str, str] = {}
+        self._runtime: set[str] = set()
 
     def resolve_ref(self, ref: SecretRef) -> str:
         if ref.raw in self._cache:
@@ -128,9 +129,17 @@ class SecretResolver:
         """Process environment merged over `.env` (what `${NAME}` resolves against)."""
         return self._env
 
+    def remember(self, value: str) -> None:
+        """Register a runtime secret (e.g. an OAuth2 token) so output is redacted for it too."""
+        if value:
+            self._runtime.add(value)
+
     @property
     def resolved_values(self) -> list[str]:
-        return [v for v in self._cache.values() if v]
+        return [v for v in self._cache.values() if v] + sorted(self._runtime)
+
+    def redact(self, text: str) -> str:
+        return redact(text, self.resolved_values)
 
 
 def redact(text: str, secrets: Iterable[str]) -> str:

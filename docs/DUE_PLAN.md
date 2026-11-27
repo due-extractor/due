@@ -340,7 +340,7 @@ All APIs below responded on 2026-11-27.
   - new `due` repo, `uv`, src layout, ruff, mypy, pytest, CI
   - spec models, templating, secret resolvers
   - `due validate`
-- **M2. HTTP core:** async client, auth and request chaining, rate limiter, retry, circuit breaker, ETag, proxy/CA/mTLS, safety limits. Chaos tests against httpbin.
+- **M2. HTTP core** ✅ (2026-11-27): async client, auth and request chaining, rate limiter, retry, circuit breaker, ETag, proxy/CA/mTLS, safety limits. Chaos tests against httpbin.
 - **M3. Sources and pagination:** the 7 paginators; REST, GraphQL, SOAP, file, child and report-poll sources; decoders (JSON, XML, CSV, Excel, Parquet, archives); selectors; matrix runs.
 - **M4. Processing and lake:**
   - dedup, typed CDC, lookback, backfill
@@ -437,4 +437,4 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 1. Rotate the leaked Slack webhook (D1).
 2. Create the new `due` GitHub repo (empty for now).
 3. ~~Design review~~ ✅ approved 2026-11-27, spec v1 frozen.
-4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. **Next: M2 (HTTP core)**, toward release 0.1.
+4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅. **Next: M3 (sources and pagination)**, toward release 0.1.

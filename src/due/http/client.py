@@ -1,0 +1,293 @@
+"""The DUE HTTP client (M2): one async client per source/host.
+
+send loop per request:
+  safety limits → circuit breaker → rate limiter → concurrency slot → auth → conditional headers
+  → HTTP → adaptive rate signals → success | auth refresh (once) | retry with backoff | error
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import logging
+import random
+import ssl
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import certifi
+import httpx
+
+from due import __version__
+from due.errors import (
+    AuthError,
+    CircuitOpenError,
+    ClientHTTPError,
+    HttpError,
+    RequestSummary,
+    TransientHTTPError,
+)
+from due.http.auth import Authenticator, build_authenticator
+from due.http.circuit import CircuitBreaker
+from due.http.clock import Clock
+from due.http.limits import LimitTracker
+from due.http.ratelimit import RateLimiter, parse_retry_after
+from due.http.request import Renderer, RequestParts
+from due.http.retry import RetryPolicy, classify_exception
+from due.secrets import SecretResolver
+from due.spec import models as m
+from due.spec.loader import builtin_defaults
+from due.spec.templating import TemplateEngine
+from due.units import parse_duration
+
+log = logging.getLogger("due.http")
+EventCallback = Callable[[str, Mapping[str, Any]], None]
+
+
+@dataclass
+class Fetched:
+    """A successful response plus delivery facts."""
+
+    response: httpx.Response
+    attempts: int
+    not_modified: bool = False
+
+
+@dataclass
+class ConditionalCache:
+    """ETag / Last-Modified validators per URL. In-memory here; persisted in lake state from M4."""
+
+    validators: dict[str, tuple[str | None, str | None]] = field(default_factory=dict)
+
+    def headers_for(self, url: str, mode: str) -> dict[str, str]:
+        etag, modified = self.validators.get(url, (None, None))
+        if mode == "etag" and etag:
+            return {"If-None-Match": etag}
+        if mode == "last_modified" and modified:
+            return {"If-Modified-Since": modified}
+        return {}
+
+    def store(self, url: str, response: httpx.Response) -> None:
+        etag, modified = response.headers.get("etag"), response.headers.get("last-modified")
+        if etag or modified:
+            self.validators[url] = (etag, modified)
+
+
+def http2_available() -> bool:
+    return importlib.util.find_spec("h2") is not None
+
+
+def build_ssl(network: m.Network, resolver: SecretResolver, root: Path | None) -> ssl.SSLContext | bool:
+    """System trust (certifi) + optional corporate CA bundle (additive) + optional mTLS cert."""
+    if not network.verify:
+        log.warning("TLS verification is DISABLED for this source (network.verify: false)")
+        return False
+
+    def path(p: str) -> str:
+        candidate = Path(p)
+        return str(candidate if candidate.is_absolute() or root is None else root / candidate)
+
+    ctx = ssl.create_default_context(cafile=certifi.where())
+    if network.ca_bundle:
+        ctx.load_verify_locations(cafile=path(network.ca_bundle))
+    if network.client_cert:
+        cert = network.client_cert
+        password = resolver.resolve(cert.password) if cert.password else None
+        ctx.load_cert_chain(path(cert.cert), path(cert.key), password=password)
+    return ctx
+
+
+class HttpClient:
+    """Resilient async HTTP client for one source."""
+
+    def __init__(
+        self,
+        source: m.Source,
+        *,
+        resolver: SecretResolver,
+        engine: TemplateEngine | None = None,
+        vars: Mapping[str, Any] | None = None,
+        limits: LimitTracker | None = None,
+        clock: Clock | None = None,
+        project_root: Path | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+        conditional: ConditionalCache | None = None,
+        on_event: EventCallback | None = None,
+        rng: random.Random | None = None,
+    ) -> None:
+        self.source = source
+        self.resolver = resolver
+        self.clock = clock or Clock()
+        self.renderer = Renderer(engine or TemplateEngine(), resolver)
+        self.limits = limits or LimitTracker(source.limits, self.clock)
+        self.conditional = conditional or ConditionalCache()
+        self.on_event = on_event or (lambda name, data: None)
+        internal = builtin_defaults()["internal"]["http"]
+        self._error_chars = int(internal["error_body_chars"])
+        self._retry_after_max = parse_duration(internal["retry_after_max"]).total_seconds()
+        self.retry = RetryPolicy(source.retry, rng or random.Random())
+        cb = source.retry.circuit_breaker
+        self.circuit = CircuitBreaker(cb.failures, cb.cooldown.total_seconds(),
+                                      int(internal["circuit_half_open_trials"]), self.clock)  # fmt: skip
+        rl = source.rate_limit
+        self.rate = RateLimiter(rl.requests_per_second, rl.burst, rl.adaptive,
+                                float(internal["ratelimit_remaining_fraction"]), self._retry_after_max,
+                                rl.backoff_field, self.clock)  # fmt: skip
+        self._slots = asyncio.Semaphore(rl.max_concurrency)
+        self.auth: Authenticator = build_authenticator(
+            source.auth, renderer=self.renderer, send_raw=self._send_unauthenticated, clock=self.clock,
+            root=project_root, vars=vars or {}, internal=internal,
+        )  # fmt: skip
+        headers = {"User-Agent": str(internal["user_agent"]).format(version=__version__)}
+        headers.update({k: self.renderer.text(v, {}) for k, v in source.headers.items()})
+        net = source.network
+        timeout = source.retry.timeout
+        self._client = httpx.AsyncClient(
+            base_url=self.renderer.text(source.base_url, {}),
+            headers=headers,
+            timeout=httpx.Timeout(timeout.read.total_seconds(), connect=timeout.connect.total_seconds()),
+            limits=httpx.Limits(
+                max_connections=rl.max_concurrency, max_keepalive_connections=rl.max_concurrency
+            ),
+            verify=build_ssl(net, resolver, project_root),
+            # an injected transport (tests) must not be bypassed by a proxy mount
+            proxy=self.renderer.text(net.proxy, {}) if net.proxy and transport is None else None,
+            http2=net.http2 and http2_available(),
+            transport=transport,
+            trust_env=True,
+            follow_redirects=True,
+        )
+
+    # ------------------------------------------------------------ lifecycle
+
+    async def __aenter__(self) -> HttpClient:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+    # ------------------------------------------------------------ building
+
+    def build(self, parts: RequestParts) -> httpx.Request:
+        return self._client.build_request(
+            parts.method, parts.url, params=parts.params or None, headers=parts.headers or None,
+            json=parts.json if parts.data is None else None, data=parts.data,
+        )  # fmt: skip
+
+    def summary(self, request: httpx.Request, status: int | None = None) -> RequestSummary:
+        return RequestSummary(request.method, self.resolver.redact(str(request.url)), status)
+
+    async def fetch(self, spec: m.Request, context: Mapping[str, Any] | None = None) -> Fetched:
+        """Render a spec request with `context`, then send it."""
+        parts = self.renderer.request(spec, context or {})
+        return await self.send(self.build(parts), conditional=spec.conditional)
+
+    async def _send_unauthenticated(self, parts: RequestParts) -> httpx.Response:
+        return (await self.send(self.build(parts), authenticate=False, raise_for_status=False)).response
+
+    # ------------------------------------------------------------ the send loop
+
+    async def send(
+        self,
+        request: httpx.Request,
+        *,
+        conditional: str = "none",
+        authenticate: bool = True,
+        raise_for_status: bool = True,
+    ) -> Fetched:
+        failures = 0
+        refreshed = False
+        key = str(request.url)
+        while True:
+            if not self.circuit.allow():
+                raise CircuitOpenError(
+                    f"circuit open after repeated failures; retry in {self.circuit.retry_in():.0f}s",
+                    self.summary(request), failures,
+                )  # fmt: skip
+            self.limits.count_request()
+            await self.rate.acquire()
+            async with self._slots:
+                if authenticate:
+                    await self.auth.apply(request)
+                if conditional != "none":
+                    request.headers.update(self.conditional.headers_for(key, conditional))
+                try:
+                    response = await self._client.send(request)
+                    await response.aread()
+                except httpx.HTTPError as exc:
+                    kind = classify_exception(exc)
+                    if kind is None or not self.retry.retries_kind(kind):
+                        raise TransientHTTPError(f"{type(exc).__name__}: {exc}", self.summary(request),
+                                                 failures + 1) from exc  # fmt: skip
+                    failures = await self._after_failure(request, failures, f"{kind} ({type(exc).__name__})")
+                    continue
+            status = response.status_code
+            self.rate.observe(response.headers, _json_or_none(response) if self.rate.backoff_field else None)
+            if status == httpx.codes.NOT_MODIFIED and conditional != "none":
+                self.circuit.record_success()
+                return Fetched(response, failures + 1, not_modified=True)
+            if status < httpx.codes.BAD_REQUEST or (
+                not raise_for_status and not self.retry.retries_status(status)
+            ):
+                self.circuit.record_success()
+                if conditional != "none":
+                    self.conditional.store(key, response)
+                return Fetched(response, failures + 1)
+            if status in (httpx.codes.UNAUTHORIZED, httpx.codes.FORBIDDEN) and authenticate:
+                if not refreshed and await self.auth.refresh(status):
+                    refreshed = True
+                    continue
+                raise AuthError("authentication failed", self.summary(request, status), failures + 1)
+            if self.retry.retries_status(status):
+                wait = None if self.rate.adaptive else parse_retry_after(response.headers.get("retry-after"),
+                                                                         self.clock.wall())  # fmt: skip
+                count = status != httpx.codes.TOO_MANY_REQUESTS  # throttling is not a host failure
+                failures = await self._after_failure(request, failures, f"HTTP {status}", wait, count,
+                                                     self._snippet(response))  # fmt: skip
+                continue
+            error = ClientHTTPError if status < httpx.codes.INTERNAL_SERVER_ERROR else HttpError
+            raise error(
+                f"HTTP {status}{self._snippet(response)}", self.summary(request, status), failures + 1
+            )
+
+    async def _after_failure(
+        self,
+        request: httpx.Request,
+        failures: int,
+        reason: str,
+        server_wait: float | None = None,
+        count_for_circuit: bool = True,
+        detail: str = "",
+    ) -> int:
+        failures += 1
+        if count_for_circuit and self.circuit.record_failure():
+            self.on_event("circuit.opened", {"host": request.url.host, "reason": reason})
+            log.warning("circuit opened for %s after %s", request.url.host, reason)
+        if failures >= self.retry.max_attempts:
+            raise TransientHTTPError(f"gave up after {failures} attempt(s): {reason}{detail}",
+                                     self.summary(request), failures)  # fmt: skip
+        delay = self.retry.delay(failures)
+        if server_wait is not None:
+            delay = max(delay, min(server_wait, self._retry_after_max))
+        log.info("retry %d/%d in %.1fs: %s [%s]", failures, self.retry.max_attempts - 1, delay, reason,
+                 self.summary(request))  # fmt: skip
+        await self.clock.sleep(delay)
+        return failures
+
+    def _snippet(self, response: httpx.Response) -> str:
+        text = response.text[: self._error_chars].strip()
+        return f": {self.resolver.redact(text)}" if text else ""
+
+
+def _json_or_none(response: httpx.Response) -> Any:
+    if "json" not in response.headers.get("content-type", ""):
+        return None
+    try:
+        return response.json()
+    except ValueError:
+        return None
