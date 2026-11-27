@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -119,3 +120,37 @@ def test_installed_console_script() -> None:
         [str(exe), "--version"], capture_output=True, text=True, encoding="utf-8", check=False
     )
     assert proc.returncode == 0 and "by Abhishek Manjunatha" in proc.stdout
+
+
+class _Cp1252Stream:
+    encoding = "cp1252"
+
+    def __init__(self) -> None:
+        self.reconfigured: dict[str, str] = {}
+
+    def reconfigure(self, **kwargs: str) -> None:
+        self.reconfigured = kwargs
+
+
+def test_ensure_utf8_output_reconfigures_legacy_streams(monkeypatch: pytest.MonkeyPatch) -> None:
+    from due.cli.main import ensure_utf8_output
+
+    out, err = _Cp1252Stream(), _Cp1252Stream()
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", err)
+    ensure_utf8_output()
+    assert out.reconfigured == {"encoding": "utf-8", "errors": "replace"} == err.reconfigured
+
+
+def test_piped_output_with_legacy_encoding_does_not_crash(connectors_dir: Path) -> None:
+    """Regression: Windows CI / Task Scheduler pipe output in cp1252; printing ✔ used to crash."""
+    exe = Path(sys.executable).with_name("due.exe" if sys.platform == "win32" else "due")
+    if not exe.exists():
+        pytest.skip("console script not installed in this environment")
+    env = {k: v for k, v in os.environ.items() if k not in {"PYTHONIOENCODING", "PYTHONUTF8"}}
+    env["PYTHONUTF8"] = "0"
+    proc = subprocess.run(
+        [str(exe), "validate", str(connectors_dir)], capture_output=True, env=env, check=False
+    )
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
+    assert "✔" in proc.stdout.decode("utf-8")

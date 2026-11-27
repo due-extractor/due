@@ -227,8 +227,19 @@ def spec_schema(
 # ---------------------------------------------------------------- entry point
 
 
+def ensure_utf8_output() -> None:
+    """Make stdout/stderr UTF-8 when the platform default is not (e.g. Windows cp1252 when output
+    is piped to CI logs or Task Scheduler). Without this, printing ✔/✖/· crashes the CLI."""
+    for stream in (sys.stdout, sys.stderr):
+        encoding = (getattr(stream, "encoding", None) or "").lower().replace("-", "")
+        reconfigure = getattr(stream, "reconfigure", None)
+        if encoding != "utf8" and callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
+
+
 def run() -> None:
     """Console-script entry point: maps DUE errors to exit codes and readable messages."""
+    ensure_utf8_output()
     try:
         # standalone_mode=False makes click *return* exit codes (e.g. from --version) instead of exiting
         code = app(standalone_mode=False)
