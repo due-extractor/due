@@ -1,0 +1,45 @@
+# DUE CI · by Abhishek Manjunatha
+# Quality gates (NFR7, NFR9): format, lint, strict types, no hard-coding, tests + coverage, sample specs valid.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: ${{ matrix.os }} · py${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+      - name: Install (core + dev tools, locked)
+        run: uv sync --locked --group dev
+      - name: Format
+        run: uv run ruff format --check src tests tools
+      - name: Lint
+        run: uv run ruff check src tests tools
+      - name: Types (mypy strict)
+        run: uv run mypy src tools
+      - name: No hard-coding (ADR-011)
+        run: uv run python tools/check_hardcoding.py
+      - name: Tests + coverage (>= 85%)
+        run: uv run pytest --cov
+      - name: Sample specs are valid
+        run: uv run due validate connectors

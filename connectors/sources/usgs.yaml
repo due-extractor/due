@@ -1,0 +1,28 @@
+# USGS Earthquakes (FDSN): true CDC via `updatedafter`, 1-based offset paging, GeoJSON, epoch-ms cursor
+spec_version: 1
+source:
+  name: usgs
+  base_url: https://earthquake.usgs.gov/fdsnws/event/1
+  rate_limit: { requests_per_second: 1, adaptive: true }
+  limits: { max_records: 200000 }
+
+streams:
+  earthquakes:
+    type: rest
+    request:
+      path: /query
+      params:
+        format: geojson
+        orderby: time-asc
+        starttime: "{{ (today() - days(30)) | date('%Y-%m-%d') }}"   # rolling 30-day scope
+    records: features
+    paginate: { type: offset_limit, offset_param: offset, limit_param: limit, limit: 2000, start: 1 }
+    primary_key: id
+    incremental:
+      cursor_field: properties.updated      # path into the record as returned (GeoJSON)
+      cursor_type: epoch_ms
+      param: updatedafter
+      param_format: iso
+      start: "{{ today() - days(30) }}"
+      lookback: 30m
+    deletes: { mode: snapshot_diff, every: 7d }        # USGS removes some events after review

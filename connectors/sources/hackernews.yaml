@@ -1,0 +1,27 @@
+# Hacker News (Firebase): ID list → item detail (child / fan-out), scalar records, hourly full refresh
+spec_version: 1
+source:
+  name: hackernews
+  base_url: https://hacker-news.firebaseio.com/v0
+  rate_limit: { requests_per_second: 20, max_concurrency: 10 }
+
+streams:
+  top_story_ids:
+    type: rest
+    request: { path: /topstories.json }
+    records: "$"
+    scalar_field: id                    # [8863, 8864, …] → {"id": 8863}
+    paginate: { type: none }
+    primary_key: id
+    full_refresh: { grain: hour }
+    integrity:
+      min_records: { value: 100, action: fail }   # the list normally holds ~500 ids
+
+  stories:
+    type: rest
+    parent: { stream: top_story_ids, key: id, max_concurrency: 10, mode: separate }
+    request: { path: "/item/{{ parent.id }}.json" }
+    records: "$"
+    paginate: { type: none }
+    primary_key: id
+    full_refresh: { grain: hour }

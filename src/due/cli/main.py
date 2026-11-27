@@ -1,0 +1,255 @@
+"""`due` CLI (M1: --version, validate, config show)."""
+
+from __future__ import annotations
+
+import sys
+from datetime import timedelta
+from pathlib import Path
+from typing import Annotated, Any
+
+import typer
+from rich.console import Console
+from rich.markup import escape
+from rich.table import Table
+
+from due import __version__
+from due._brand import BYLINE, PRODUCT, TAGLINE, version_line
+from due.errors import ConfigError, DueError, ExitCode
+from due.spec.loader import PROJECT_FILE, load_project
+from due.spec.merge import Origins, get_path
+from due.spec.validate import validate as run_validate
+from due.units import format_duration
+
+app = typer.Typer(
+    name="due",
+    help=(
+        f"[bold]{PRODUCT}[/bold]: {TAGLINE}. Extract from any API into your data lake.\n\n[dim]{BYLINE}[/dim]"
+    ),
+    no_args_is_help=True,
+    add_completion=False,
+    rich_markup_mode="rich",
+    pretty_exceptions_enable=False,
+)
+config_app = typer.Typer(
+    help="Inspect effective settings and where each value comes from.", no_args_is_help=True
+)
+app.add_typer(config_app, name="config")
+spec_app = typer.Typer(
+    help="Spec reference: field tags (* mandatory / optional), JSON Schema.", no_args_is_help=True
+)
+app.add_typer(spec_app, name="spec")
+
+# soft_wrap: never hard-break messages, so file paths and keys stay copy-pasteable
+out = Console(highlight=False, soft_wrap=True)
+err = Console(stderr=True, highlight=False, soft_wrap=True)
+
+ProjectOpt = Annotated[Path, typer.Option("--project", "-C", help="Project directory.", show_default=False)]
+ProfileOpt = Annotated[str | None, typer.Option("--profile", "-p", help="Profile to use.")]
+
+
+def _version_callback(value: bool) -> None:
+    if value:
+        out.print(version_line(__version__))
+        raise typer.Exit()
+
+
+@app.callback()
+def main(
+    version: Annotated[
+        bool, typer.Option("--version", "-V", callback=_version_callback, is_eager=True, help="Show version.")
+    ] = False,
+) -> None:
+    """DUE: Declarative Universal Extractor."""
+
+
+# ---------------------------------------------------------------- validate
+
+
+@app.command("validate")
+def validate_cmd(
+    target: Annotated[
+        Path | None, typer.Argument(help="Project directory, due_project.yaml, or a single source file.")
+    ] = None,
+    project: ProjectOpt = Path(),
+    profile: ProfileOpt = None,
+    check_secrets: Annotated[
+        bool, typer.Option("--check-secrets", help="Warn about ${ENV} references that are not set.")
+    ] = False,
+    strict: Annotated[bool, typer.Option("--strict", help="Treat warnings as errors.")] = False,
+    allow_literal_secrets: Annotated[
+        bool, typer.Option("--allow-literal-secrets", help="Accept literal values in secret fields.")
+    ] = False,
+) -> None:
+    """Validate specs: schema, references, secrets syntax, templates and hooks."""
+    report = run_validate(
+        target or project,
+        profile=profile,
+        check_secrets=check_secrets,
+        allow_literal_secrets=allow_literal_secrets,
+    )
+    for res in report.profiles:
+        mark = "[green]✔[/green]" if res.ok else "[red]✖[/red]"
+        detail = f"{res.sources} source(s), {res.streams} stream(s)" if res.ok else "invalid"
+        out.print(f"{mark} profile [bold]{res.profile}[/bold]: {detail}")
+    for issue in report.errors:
+        out.print(f"  [red]error[/red]   {issue.render()}")
+    for issue in report.warnings:
+        out.print(f"  [yellow]warning[/yellow] {issue.render()}")
+    failed = bool(report.errors) or (strict and bool(report.warnings))
+    summary = f"{len(report.errors)} error(s), {len(report.warnings)} warning(s)"
+    out.print(f"[red]✖ {summary}[/red]" if failed else f"[green]✔ valid[/green] ({summary})")
+    raise typer.Exit(ExitCode.CONFIG if failed else ExitCode.OK)
+
+
+# ---------------------------------------------------------------- config show
+
+
+def _fmt(value: Any) -> str:
+    if isinstance(value, timedelta):
+        return format_duration(value)
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return str(value).lower()
+    return str(value)
+
+
+def _table(title: str, values: dict[str, Any], origins: Origins) -> Table:
+    table = Table(title=title, title_justify="left", show_lines=False, pad_edge=False)
+    table.add_column("setting", style="bold")
+    table.add_column("value")
+    table.add_column("from", style="dim")
+    for path in sorted(origins):
+        table.add_row(".".join(path), _fmt(get_path(values, path)), origins[path])
+    return table
+
+
+@config_app.command("show")
+def config_show(
+    selection: Annotated[
+        str | None, typer.Argument(help="Nothing (project), 'source', or 'source.stream'.")
+    ] = None,
+    project: ProjectOpt = Path(),
+    profile: ProfileOpt = None,
+) -> None:
+    """Show effective settings and the layer each value came from (defaults, project, profile, …)."""
+    loaded = load_project(project, profile)
+    caption = f"profile: {loaded.profile or '(none)'} · secrets are shown as references, never values"
+    if not selection:
+        table = _table(f"{PROJECT_FILE} (effective)", loaded.values, loaded.origins)
+    else:
+        src_name, _, stream_name = selection.partition(".")
+        src = loaded.sources.get(src_name)
+        if src is None:
+            raise ConfigError_(f"unknown source '{src_name}'; available: {', '.join(loaded.sources)}")
+        if not stream_name:
+            table = _table(f"source {src_name} (effective)", src.values, src.origins)
+        else:
+            stream = src.streams.get(stream_name)
+            if stream is None:
+                raise ConfigError_(f"unknown stream '{stream_name}'; available: {', '.join(src.streams)}")
+            table = _table(f"stream {selection} (effective)", stream.values, stream.origins)
+    table.caption = caption
+    out.print(table)
+
+
+class ConfigError_(DueError):
+    pass
+
+
+# ---------------------------------------------------------------- spec fields / schema
+
+
+@spec_app.command("fields")
+def spec_fields(
+    path: Annotated[
+        str | None, typer.Argument(help="Field path prefix, e.g. 'source.auth', 'streams.*.incremental'.")
+    ] = None,
+    kind: Annotated[str | None, typer.Option("--kind", "-k", help="project | source | stream")] = None,
+    mandatory: Annotated[
+        bool, typer.Option("--mandatory", "-m", help="Only mandatory and conditional fields.")
+    ] = False,
+    fmt: Annotated[str, typer.Option("--format", "-f", help="table | markdown")] = "table",
+) -> None:
+    """List spec fields with their tag: * mandatory, * when … (conditional), or optional + default."""
+    from due.spec.catalog import KINDS, catalog, find, render_markdown
+
+    if kind is not None and kind not in KINDS:
+        raise ConfigError_(f"--kind must be one of {', '.join(KINDS)}")
+    entries = find(path, kind) if path else catalog(kind)
+    if mandatory:
+        entries = [e for e in entries if e.tag != "optional"]
+    if not entries:
+        raise ConfigError_(f"no fields match '{path}'")
+    if fmt == "markdown":
+        out.print(render_markdown(entries), markup=False, highlight=False)
+        return
+    if fmt != "table":
+        raise ConfigError_("--format must be 'table' or 'markdown'")
+    table = Table(pad_edge=False, caption="* mandatory · * when … conditional · 🔒 secret")
+    for col, style in (("field", "bold"), ("req", ""), ("type", "dim"), ("default", ""), ("rules", "dim"),
+                       ("description", "")):  # fmt: skip
+        table.add_column(col, style=style, overflow="fold")
+    for e in entries:
+        req = {"mandatory": "[red]*[/red]", "optional": "[dim]optional[/dim]"}.get(
+            e.tag, f"[yellow]* {escape(e.condition or '')}[/yellow]"
+        )
+        desc = e.description + (" 🔒" if e.secret else "")
+        cells = [e.path, e.type, e.default_text, e.rule or "", desc]
+        path, typ, default, rule, desc = (escape(c) for c in cells)  # '[bearer]' is not rich markup
+        table.add_row(path, req, typ, default, rule, desc)
+    out.print(table)
+
+
+@spec_app.command("schema")
+def spec_schema(
+    kind: Annotated[str, typer.Option("--kind", "-k", help="project | source")] = "source",
+    output: Annotated[
+        Path | None, typer.Option("--output", "-o", help="Write to a file instead of stdout.")
+    ] = None,
+) -> None:
+    """JSON Schema for editor autocomplete/validation; `required` lists only truly mandatory fields."""
+    import json
+
+    from due.spec.catalog import json_schema
+
+    if kind not in ("project", "source"):
+        raise ConfigError_("--kind must be 'project' or 'source'")
+    schema = json_schema(kind)  # type: ignore[arg-type]
+    text = json.dumps(schema, indent=2, ensure_ascii=False)  # due: allow-literal — JSON indent width
+    if output:
+        output.write_text(text + "\n", encoding="utf-8")
+        out.print(f"[green]✔[/green] wrote {output}")
+    else:
+        out.print(text, markup=False, highlight=False, soft_wrap=True)
+
+
+# ---------------------------------------------------------------- entry point
+
+
+def run() -> None:
+    """Console-script entry point: maps DUE errors to exit codes and readable messages."""
+    try:
+        # standalone_mode=False makes click *return* exit codes (e.g. from --version) instead of exiting
+        code = app(standalone_mode=False)
+        sys.exit(code if isinstance(code, int) else ExitCode.OK)
+    except typer.Exit as exc:
+        sys.exit(exc.exit_code)
+    except ConfigError as exc:
+        for issue in exc.issues:
+            label = "[red]error[/red]  " if issue.severity == "error" else "[yellow]warning[/yellow]"
+            err.print(f"{label} {issue.render()}")
+        sys.exit(ExitCode.CONFIG)
+    except DueError as exc:
+        err.print(f"[red]error[/red] {exc}")
+        sys.exit(ExitCode.CONFIG)
+    except (typer.Abort, KeyboardInterrupt):
+        err.print("aborted")
+        sys.exit(ExitCode.FAILED)
+    except Exception as exc:
+        # click usage errors (typer may vendor click, so match the interface, not the class)
+        show, code = getattr(exc, "show", None), getattr(exc, "exit_code", None)
+        if callable(show) and isinstance(code, int):
+            show()
+            sys.exit(code)
+        raise

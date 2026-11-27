@@ -1,0 +1,59 @@
+# DUE example project · by Abhishek Manjunatha
+# Real public APIs used as both examples and the DUE test matrix (plan §7).
+# Design-phase sample for spec v1. It will be validated by `due validate` once M1 lands.
+spec_version: 1
+name: due-examples
+default_profile: dev
+sources: "sources/*.yaml"
+
+params:                              # every ${NAME} placeholder, declared and validated (SPEC §4a)
+  GITHUB_TOKEN:
+    description: GitHub token; optional for public repos (raises the limit from 60 to 5000 requests/h)
+    required: false
+    secret: true
+    pattern: "^(ghp_|github_pat_)"
+  SLACK_WEBHOOK:
+    description: Slack incoming-webhook URL for alerts
+    required: false
+    secret: true
+    type: url
+    pattern: "^https://hooks\\.slack\\.com/"
+  DUE_PII_SALT:
+    description: Salt for PII hashing (the inline default is for the examples only)
+    required: false
+    secret: true
+    min: 16
+  DUE_EXAMPLE_BUCKET:
+    description: GCS bucket used by the 'cloud' profile
+    required: false
+    pattern: "^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$"
+
+profiles:
+  dev:
+    destination: { url: "file://./lake", format: ndjson, compression: gzip }
+  cloud:
+    destination: { url: "gs://${DUE_EXAMPLE_BUCKET}/raw", format: parquet, compression: zstd }
+
+run:
+  max_concurrency: 4
+  lock: { mode: skip, ttl: 15m }
+
+retention: { keep_days: 30 }
+
+pii:
+  detect: [email, phone, token]
+  default_action: hash
+  salt: "${DUE_PII_SALT:-change-me-in-real-projects}"
+
+alerts:
+  branding: true
+  channels:
+    slack: { type: slack, webhook: "${SLACK_WEBHOOK}" }
+  rules:
+    - on: [run.failed, integrity.failed, limit.exceeded]
+      channels: [slack]
+    - on: [integrity.warned, volume.collapsed, records.rejected]
+      channels: [slack]
+      throttle: 12h
+
+observe: { log_format: pretty, report: true }

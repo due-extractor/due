@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Secrets: never commit
+.env
+.env.*
+!.env.example
+
+# DUE runtime output from local runs
+lake/
+connectors/lake/
+
+# Legacy bk-pipeline code + its old git history (contains a leaked webhook). Local reference only.
+legacy/
+
+# Private keys and credentials: never commit
+*.ppk
+*.pem
+*.key
+id_rsa*
+id_ed25519*

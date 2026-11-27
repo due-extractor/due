@@ -1,0 +1,22 @@
+# Countries GraphQL API: GraphQL stream, nested records, daily snapshot
+spec_version: 1
+source:
+  name: countries
+  base_url: https://countries.trevorblades.com
+
+streams:
+  countries:
+    type: graphql
+    graphql:
+      endpoint: /graphql
+      query: |
+        query {
+          countries { code name native capital currency emoji continent { code name } languages { code name } }
+        }
+    records: data.countries
+    paginate: { type: none }
+    primary_key: code
+    full_refresh: { grain: day }
+    integrity:
+      min_records: { value: 200, action: fail }
+      volume_collapse: { lookback_runs: 7, min_ratio: 0.9, action: warn }

@@ -1,0 +1,22 @@
+# ECB euro foreign exchange reference rates: XML file, namespaces, XPath, inherited attributes
+spec_version: 1
+source:
+  name: ecb
+  base_url: https://www.ecb.europa.eu
+
+streams:
+  eurofxref_daily:
+    type: file
+    request: { path: /stats/eurofxref/eurofxref-daily.xml }
+    decode:
+      format: xml
+      namespaces:
+        gesmes: http://www.gesmes.org/xml/2002-08-01
+        e: http://www.ecb.int/vocabulary/2002-08-01/eurofxref
+      xml: { inherit_attributes: [time] }
+    records: "//e:Cube[@currency]"      # → {"currency": "USD", "rate": "1.0957", "time": "2026-11-27"} (values as published)
+    paginate: { type: none }
+    primary_key: [time, currency]
+    full_refresh: { grain: day }
+    integrity:
+      min_records: { value: 25, action: fail }       # ~30 currencies are published daily

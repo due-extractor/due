@@ -1,0 +1,156 @@
+# DUE built-in defaults: the ONLY place default values live (ADR-011, NFR9).
+# This is the lowest settings layer: defaults → project → profile → source → stream → env → CLI.
+# Inspect effective values and their origins with:  due config show --effective <source.stream>
+#
+# Sections:
+#   project      project-level settings (due_project.yaml and profiles)
+#   source       per-source settings (sources/*.yaml → source:)
+#   stream       per-stream settings (sources/*.yaml → streams.<name>)
+#   request      applied to every request block (stream, report steps, auth chain steps)
+#   when_present optional blocks: defaults applied only when the user writes the block
+#   variants     defaults per `type` / `format` of discriminated blocks
+#   integrity    extraction-integrity defaults per load mode (SPEC §3.8)
+
+project:
+  default_profile: dev
+  vars: {}
+  params: {}
+  sources: "sources/*.yaml"
+  profiles: {}
+  destination:
+    url: "file://./lake"
+    format: ndjson
+    compression: gzip
+    part_max_records: 100000
+    part_max_bytes: 128MB
+    supersede_order: gap_first
+    metadata_prefix: "_due_"
+    storage_options: {}
+  run:
+    max_concurrency: 8
+    lock: { mode: wait, ttl: 15m, wait_timeout: 10m }
+    limits: { max_runtime: null }
+  retention: { keep_days: null, keep_runs: null }
+  pii:
+    detect: [email, phone, card, token]
+    default_action: hash
+    salt: null
+  alerts: { branding: true, channels: {}, rules: [] }
+  observe:
+    log_format: pretty
+    report: true
+    otel: { enabled: false, endpoint: null }
+    openlineage: { enabled: false, url: null }
+  network:
+    proxy: null
+    ca_bundle: null
+    client_cert: null
+    verify: true
+    http2: true
+  engine:
+    dedup_memory_records: 500000
+    keyindex_memory_rows: 500000
+    keyindex_max_rows: 20000000
+    parquet_row_group_bytes: 64MB
+  ui: { host: "127.0.0.1", port: 8765 }
+
+source:
+  description: null
+  headers: {}
+  auth: { type: none }
+  rate_limit:
+    requests_per_second: null
+    burst: null
+    max_concurrency: 4
+    adaptive: true
+    backoff_field: null
+  retry:
+    max_attempts: 5
+    backoff: { initial: 1s, max: 60s, multiplier: 2, jitter: full }
+    retry_on: [timeout, connect, 408, 429, 500, 502, 503, 504]
+    circuit_breaker: { failures: 10, cooldown: 2m }
+    stream_attempts: 2
+    on_poison_page: fail
+    timeout: { connect: 10s, read: 60s }
+  limits: { max_requests: null, max_pages: null, max_records: null, max_runtime: null }
+  destination: {}
+
+stream:
+  type: rest
+  description: null
+  decode: { format: auto }
+  records: null
+  scalar_field: value
+  paginate: { type: none }
+  primary_key: null
+  matrix: null
+  matrix_from: null
+  pii: { fields: {}, detect: inherit }
+  integrity: {}
+
+request:
+  method: GET
+  path: ""
+  url: null
+  params: {}
+  headers: {}
+  json: null
+  conditional: none
+
+when_present:
+  param:
+    type: string
+    required: true
+    default: null
+    secret: false
+    pattern: null
+    allowed: null
+    min: null
+    max: null
+    description: null
+  incremental:
+    cursor_type: iso8601
+    param: null
+    param_format: iso
+    end_param: null
+    start: null
+    lookback: 1h
+    safety_lag: 1m
+    window_size: null
+  full_refresh: { grain: day }
+  deletes: { mode: snapshot_diff, every: 7d }
+  parent: { max_concurrency: 10, mode: separate }
+  graphql: { variables: {} }
+  soap: { version: "1.1" }
+  poll: { interval: 10s, timeout: 30m, fail_if: null }
+  reconcile_total: { path: null, tolerance: 0, action: fail }
+  min_records: { action: fail }
+  volume_collapse: { lookback_runs: 7, min_ratio: 0.2, action: warn }
+  max_rejected_ratio: { action: fail }
+
+variants:
+  auth:
+    none: {}
+    api_key: { in: header, name: X-API-Key }
+    bearer: {}
+    basic: {}
+    oauth2_client_credentials: { scopes: [], audience: null }
+    chain: { ttl: null, refresh_on: [401] }
+    hook: {}
+  paginate:
+    none: {}
+    page_number: { param: page, size_param: null, size: null, start: 1, total_pages_path: null }
+    offset_limit: { offset_param: offset, limit_param: limit, limit: 100, start: 0, total_path: null }
+    cursor: { param: cursor, has_more_path: null, in: query, variable: null }
+    next_url: { next_path: next }
+    link_header: { rel: next }
+    time_window: { window_size: null, inner: null }
+    hook: {}
+
+integrity:
+  full_refresh:
+    min_records: { value: 1, action: fail }
+    volume_collapse: { lookback_runs: 7, min_ratio: 0.2, action: warn }
+    max_rejected_ratio: { value: 0.01, action: fail }
+  incremental:
+    max_rejected_ratio: { value: 0.01, action: fail }

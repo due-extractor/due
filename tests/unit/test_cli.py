@@ -1,0 +1,121 @@
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from due import __version__
+from due.cli.main import app, run
+from tests.conftest import MINIMAL_SOURCE, REPO_ROOT, MakeProject
+
+runner = CliRunner()
+
+
+def test_version_shows_byline() -> None:
+    result = runner.invoke(app, ["--version"])
+    assert result.exit_code == 0
+    assert result.stdout.strip() == f"DUE {__version__} · by Abhishek Manjunatha"
+
+
+def test_help_has_byline() -> None:
+    result = runner.invoke(app, ["--help"])
+    assert result.exit_code == 0 and "by Abhishek Manjunatha" in result.stdout
+
+
+def test_validate_samples_all_profiles(connectors_dir: Path) -> None:
+    result = runner.invoke(app, ["validate", str(connectors_dir)])
+    assert result.exit_code == 0, result.stdout
+    assert "profile dev" in result.stdout and "profile cloud" in result.stdout
+    assert "valid" in result.stdout
+
+
+def test_validate_single_source(connectors_dir: Path) -> None:
+    result = runner.invoke(app, ["validate", str(connectors_dir / "sources" / "ecb.yaml")])
+    assert result.exit_code == 0, result.stdout
+
+
+def test_validate_reports_errors_with_exit_2(make_project: MakeProject) -> None:
+    root = make_project(sources={"demo.yaml": MINIMAL_SOURCE.replace("path: /items", "pth: /items")})
+    result = runner.invoke(app, ["validate", "-C", str(root)])
+    assert result.exit_code == 2
+    assert "unknown key 'pth'; did you mean 'path'?" in result.stdout
+
+
+def test_validate_check_secrets_and_strict(
+    make_project: MakeProject, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("DUE_TEST_UNSET_TOKEN", raising=False)
+    src = MINIMAL_SOURCE.replace(
+        "  base_url: https://example.test\n",
+        "  base_url: https://example.test\n  auth: { type: bearer, token: '${DUE_TEST_UNSET_TOKEN}' }\n",
+    )
+    root = make_project(sources={"demo.yaml": src})
+    soft = runner.invoke(app, ["validate", str(root), "--check-secrets"])
+    assert soft.exit_code == 0 and "DUE_TEST_UNSET_TOKEN" in soft.stdout
+    strict = runner.invoke(app, ["validate", str(root), "--check-secrets", "--strict"])
+    assert strict.exit_code == 2
+
+
+def test_validate_specific_profile_and_broken_yaml(make_project: MakeProject) -> None:
+    root = make_project(
+        "spec_version: 1\nname: t\nprofiles: { dev: {}, prod: {} }\n", {"demo.yaml": MINIMAL_SOURCE}
+    )
+    result = runner.invoke(app, ["validate", str(root), "-p", "prod"])
+    assert result.exit_code == 0 and "profile prod" in result.stdout and "profile dev" not in result.stdout
+    (root / "due_project.yaml").write_text("name: [\n", encoding="utf-8")
+    assert runner.invoke(app, ["validate", str(root)]).exit_code == 2
+
+
+def test_config_show_levels(connectors_dir: Path) -> None:
+    project = runner.invoke(app, ["config", "show", "-C", str(connectors_dir)], env={"COLUMNS": "200"})
+    assert project.exit_code == 0 and "run.max_concurrency" in project.stdout
+    source = runner.invoke(
+        app, ["config", "show", "github", "-C", str(connectors_dir)], env={"COLUMNS": "200"}
+    )
+    assert "retry.max_attempts" in source.stdout and "${GITHUB_TOKEN}" in source.stdout
+    stream = runner.invoke(
+        app,
+        ["config", "show", "usgs.earthquakes", "-C", str(connectors_dir), "-p", "cloud"],
+        env={"COLUMNS": "200"},
+    )
+    assert stream.exit_code == 0
+    assert "profile:cloud" in stream.stdout and "stream:earthquakes" in stream.stdout
+
+
+@pytest.mark.parametrize("selection", ["nope", "github.nope"])
+def test_config_show_unknown_selection(connectors_dir: Path, selection: str) -> None:
+    result = runner.invoke(app, ["config", "show", selection, "-C", str(connectors_dir)])
+    assert result.exit_code != 0 and "unknown" in str(result.exception)
+
+
+def test_console_entry_point_exit_codes(make_project: MakeProject, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "argv", ["due", "--version"])
+    with pytest.raises(SystemExit) as ok:
+        run()
+    assert ok.value.code == 0
+    root = make_project(sources={"demo.yaml": MINIMAL_SOURCE.replace("https://", "ftp://")})
+    monkeypatch.setattr(sys, "argv", ["due", "config", "show", "-C", str(root)])
+    with pytest.raises(SystemExit) as bad:
+        run()
+    assert bad.value.code == 2
+    monkeypatch.setattr(sys, "argv", ["due", "config", "show", "nope", "-C", str(REPO_ROOT / "connectors")])
+    with pytest.raises(SystemExit) as unknown:
+        run()
+    assert unknown.value.code == 2
+    monkeypatch.setattr(sys, "argv", ["due", "no-such-command"])
+    with pytest.raises(SystemExit) as usage:
+        run()
+    assert usage.value.code == 2
+
+
+def test_installed_console_script() -> None:
+    exe = Path(sys.executable).with_name("due.exe" if sys.platform == "win32" else "due")
+    if not exe.exists():
+        pytest.skip("console script not installed in this environment")
+    proc = subprocess.run(
+        [str(exe), "--version"], capture_output=True, text=True, encoding="utf-8", check=False
+    )
+    assert proc.returncode == 0 and "by Abhishek Manjunatha" in proc.stdout
