@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% from "macros.html" import result_box, help %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+<p class="muted">These forms edit <code>due_project.yaml</code> in place: comments and ordering are kept, and a change that does not validate is not saved.</p>
+{{ result_box(result) }}
+{% for e in errors %}{% if loop.first %}<div class="result fail"><div class="title">✖ The project does not load</div><ul>{% endif %}<li>{{ e }}</li>{% if loop.last %}</ul></div>{% endif %}{% endfor %}
+
+{% if project %}
+<form class="card" hx-post="/settings" hx-target="body" hx-disabled-elt="button">
+  <h2>Destination</h2>
+  <input type="hidden" name="action" value="destination">
+  <label class="field"><span>Lake URL</span><input type="text" name="url" value="{{ project.destination.url }}">{{ help("destination.url") }}</label>
+  <label class="field"><span>Format</span><select name="format">{% for f in formats %}<option {% if f == project.destination.format %}selected{% endif %}>{{ f }}</option>{% endfor %}</select>{{ help("destination.format") }}</label>
+  <label class="field"><span>Compression</span><select name="compression">{% for c in compressions %}<option {% if c == project.destination.compression %}selected{% endif %}>{{ c }}</option>{% endfor %}</select>{{ help("destination.compression") }}</label>
+  <div class="actions"><button class="primary">Save destination</button></div>
+</form>
+
+<form class="card" hx-post="/settings" hx-target="body" hx-disabled-elt="button">
+  <h2>PII defaults</h2>
+  <input type="hidden" name="action" value="pii">
+  <label class="field"><span>Default action</span><select name="default_action">{% for a in pii_actions %}<option {% if a == project.pii.default_action %}selected{% endif %}>{{ a }}</option>{% endfor %}</select>{{ help("pii.default_action") }}</label>
+  <label class="field"><span>Detectors</span>
+    <span>{% for det in detectors %}<label class="choice"><input type="checkbox" name="detect" value="{{ det }}" {% if det in project.pii.detect %}checked{% endif %}> {{ det }}</label>{% endfor %}</span>
+    {{ help("pii.detect") }}
+  </label>
+  <div class="actions"><button class="primary">Save PII defaults</button></div>
+</form>
+
+<div class="card">
+  <h2>Alert channels</h2>
+  {% if project.alerts.channels %}
+  <table>
+    <thead><tr><th>Channel</th><th>Type</th><th>Rules using it</th><th></th></tr></thead>
+    <tbody>
+    {% for name, ch in project.alerts.channels.items() %}
+    <tr>
+      <td class="mono">{{ name }}</td><td>{{ ch.type }}</td>
+      <td>{% for r in project.alerts.rules if name in r.channels %}{{ r.on | join(", ") }}{% if not loop.last %}; {% endif %}{% else %}<span class="muted">none</span>{% endfor %}</td>
+      <td><form hx-post="/settings" hx-target="body" hx-disabled-elt="button"><input type="hidden" name="action" value="test_alert"><input type="hidden" name="channel" value="{{ name }}"><button class="small">Send test alert</button></form></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No alert channels. Add them under <code>alerts:</code> in the YAML below (webhooks as <code>${NAME}</code> references).</p>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if text %}
+<form class="card" hx-post="/settings" hx-target="body" hx-disabled-elt="button">
+  <h2><code>due_project.yaml</code></h2>
+  <input type="hidden" name="action" value="yaml">
+  <p class="muted">Profiles, alerts, retention, network and everything else. Save validates first.</p>
+  <textarea class="yaml" name="yaml" spellcheck="false">{{ text }}</textarea>
+  <div class="actions"><button class="primary">Save project file</button></div>
+</form>
+{% endif %}
+{% endblock %}

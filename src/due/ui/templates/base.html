@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false, "selfRequestsOnly": true}'>
+  <title>{% block title %}{{ product }}{% endblock %} · {{ project_name }}</title>
+  <link rel="stylesheet" href="/static/due.css">
+  <script src="/static/due.js"></script>
+  <script src="/static/vendor/htmx-2.0.4.min.js" defer></script>
+  <script src="/static/vendor/alpine-3.14.9.min.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/" aria-label="{{ product }} home">
+    <span class="word">{{ product }}</span>
+    <span class="by">{{ byline }}</span>
+  </a>
+  <nav class="main" aria-label="Main">
+    {% set here = request.url.path %}
+    <a href="/" {% if here == "/" %}aria-current="page"{% endif %}>Home</a>
+    <a href="/wizard" {% if here.startswith("/wizard") %}aria-current="page"{% endif %}>New source</a>
+    <a href="/runs" {% if here.startswith("/runs") or here.startswith("/jobs") %}aria-current="page"{% endif %}>Runs</a>
+    <a href="/schedules" {% if here.startswith("/schedules") %}aria-current="page"{% endif %}>Schedules</a>
+    <a href="/settings" {% if here.startswith("/settings") %}aria-current="page"{% endif %}>Settings</a>
+  </nav>
+  <div class="meta">
+    <span>Project: <strong>{{ project_name }}</strong></span>
+    {% if profiles %}
+    <form hx-post="/profile" hx-trigger="change">
+      <label for="profile-pick">Profile:</label>
+      <select id="profile-pick" name="profile">
+        <option value="" {% if not profile %}selected{% endif %}>(default)</option>
+        {% for p in profiles %}<option value="{{ p }}" {% if p == profile %}selected{% endif %}>{{ p }}</option>{% endfor %}
+      </select>
+    </form>
+    {% endif %}
+  </div>
+</header>
+<main>
+  {% if active_jobs and not request.url.path.startswith("/jobs") %}
+  <div class="result">
+    <span class="status running">running:</span>
+    {% for j in active_jobs %}<a href="/jobs/{{ j.id }}">{{ j.label }}</a>{% if not loop.last %} · {% endif %}{% endfor %}
+  </div>
+  {% endif %}
+  {% block content %}{% endblock %}
+</main>
+<footer class="bottom">{{ product }} {{ version }} · {{ byline }} · local only ({{ host }})</footer>
+</body>
+</html>

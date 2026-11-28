@@ -248,3 +248,22 @@ internal:
       phone: { full: '\+?[0-9][0-9 ().-]{6,20}[0-9]', min_digits: 10, max_digits: 15 }
       card: { full: '[0-9][0-9 -]{11,22}[0-9]', min_digits: 13, max_digits: 19, prefixes: '^(4|5[1-5]|2[2-7]|3[47]|6011|65)' }
       ip: { full: '[0-9A-Fa-f:.]{7,45}' }
+  ui:                                  # due ui (M8): local web UI, ADR-008
+    token_bytes: 32                    # random session token, shown once in the terminal
+    cookie: due_session                # HttpOnly, SameSite=Strict session cookie
+    loopback: ["127.0.0.1", "localhost", "::1"]   # the only addresses `due ui` binds to
+    preview_limit: 50                  # records shown in the wizard preview
+    recent_runs: 8                     # runs listed on the home page
+    runs_listed: 50                    # runs listed on the runs page
+    jobs_kept: 20                      # finished background runs kept in memory
+    sse_poll: 500ms                    # how often the live-run stream checks for progress
+    probe_body_chars: 2000             # response sample shown after a probe
+    table_columns: 12                  # preview columns before the rest are folded
+    cell_chars: 80                     # preview cell text before it is cut
+    secret_service: due                # OS keyring service for secrets saved from the UI
+    dotenv_file: .env                  # project file for secrets saved as env vars
+    schedule_presets:                  # wizard schedule choices → cron
+      hourly: "0 * * * *"
+      every_15_min: "*/15 * * * *"
+      daily: "0 6 * * *"
+      weekly: "0 6 * * 1"

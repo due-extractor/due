@@ -76,6 +76,9 @@ dev = [
     "zstandard>=0.22",
     "backports.zstd>=1.0; python_version < '3.14'",
     "duckdb>=1.0",  # due query
+    "starlette>=0.38",  # due ui
+    "uvicorn>=0.30",
+    "ruamel.yaml>=0.18",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -94,6 +97,7 @@ ignore = ["RUF001", "RUF002", "RUF003"]  # allow typographic characters (·, →
 "tests/**" = ["E501"]  # tests embed inline YAML specs; splitting them hurts readability
 "src/due/observe/report.py" = ["E501"]  # inline CSS and HTML template
 "src/due/devx/schedule.py" = ["E501"]  # scheduler templates (YAML, shell, JSON)
+"src/due/ui/*.py" = ["E501"]  # route tables and inline response bodies
 
 [tool.mypy]
 python_version = "3.12"
@@ -103,7 +107,7 @@ plugins = ["pydantic.mypy"]
 warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
-module = ["jmespath.*", "keyring.*", "boto3.*", "google.*", "azure.*", "openpyxl.*", "pyarrow.*", "lxml.*", "defusedxml.*", "zstandard.*", "fsspec.*", "s3fs.*", "gcsfs.*", "adlfs.*", "opentelemetry.*", "duckdb.*", "fastavro.*"]
+module = ["jmespath.*", "keyring.*", "boto3.*", "google.*", "azure.*", "openpyxl.*", "pyarrow.*", "lxml.*", "defusedxml.*", "zstandard.*", "fsspec.*", "s3fs.*", "gcsfs.*", "adlfs.*", "opentelemetry.*", "duckdb.*", "fastavro.*", "ruamel.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% from "macros.html" import result_box %}
+{% block title %}Schedules{% endblock %}
+{% block content %}
+<h1>Schedules</h1>
+<p class="muted">Runs registered with {{ "Windows Task Scheduler (folder \\DUE\\)" if on_windows else "your crontab (between DUE's markers)" }} on this machine, for project <strong>{{ project_name }}</strong>. DUE only touches its own entries.</p>
+{{ result_box(result) }}
+{% if listing_error %}<div class="result fail">Could not list schedules: {{ listing_error }}</div>{% endif %}
+{% if entries %}
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Target</th><th>When</th><th>Command</th><th></th></tr></thead>
+  <tbody>
+  {% for e in entries %}
+  <tr>
+    <td class="mono">{{ e.target or "all sources" }}</td>
+    <td class="mono">{{ e.schedule }}</td>
+    <td class="mono">{{ e.command }}</td>
+    <td>
+      <form hx-post="/schedules" hx-target="body" hx-confirm="Remove this schedule?">
+        <input type="hidden" name="action" value="remove"><input type="hidden" name="target" value="{{ e.target }}">
+        <button class="small">Remove</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% elif not listing_error %}
+<div class="card muted">Nothing scheduled for this project.</div>
+{% endif %}
+
+<h2>Add a schedule</h2>
+<form class="card" hx-post="/schedules" hx-target="body" hx-disabled-elt="button" x-data="{ kind: null }" x-init="kind = $refs.k.value">
+  <input type="hidden" name="action" value="add">
+  <label class="field"><span>What</span>
+    <select name="target"><option value="all">all sources</option>{% for s in sources %}<option>{{ s }}</option>{% endfor %}</select>
+  </label>
+  <label class="field"><span>When</span>
+    <select name="schedule_kind" x-ref="k" @change="kind = $event.target.value">
+      {% for name, expr in presets.items() %}<option value="{{ name }}">{{ name.replace("_", " ") }} ({{ expr }})</option>{% endfor %}
+      <option value="custom">custom cron…</option>
+    </select>
+  </label>
+  <label class="field" x-show="kind === 'custom'" x-cloak><span>Cron expression</span><input type="text" name="cron" placeholder="0 6 * * *"></label>
+  <div class="actions"><button class="primary">Register on this machine</button></div>
+</form>
+<p class="muted">To run it somewhere else, export a template: <code>due schedule export --to github-actions | airflow | cloud-scheduler | eventbridge</code>.</p>
+{% endblock %}

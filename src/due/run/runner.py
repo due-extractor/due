@@ -313,6 +313,10 @@ class _Work:
     fields: dict[str, set[str]] = field(default_factory=dict)
 
 
+Progress = Callable[[dict[str, Any]], None]
+"""Optional live-progress callback (`due ui` streams it). Receives small JSON-ready dicts."""
+
+
 class UnitRunner:
     def __init__(
         self,
@@ -326,7 +330,9 @@ class UnitRunner:
         pii: PiiGuard,
         lock: LeaseLock,
         clock: Clock,
+        progress: Progress | None = None,
     ) -> None:
+        self.progress = progress
         self.store, self.layout, self.stream, self.client = store, layout, stream, client
         self.project, self.run_id, self.lock, self.clock = project, run_id, lock, clock
         self.pii_template, self.pii = pii, pii
@@ -452,6 +458,12 @@ class UnitRunner:
                 self.lock.renew()
                 for raw in page.records:
                     self._record(raw, work, writer, rejected, index, window, ctx, extracted_at)
+                if self.progress is not None:
+                    self.progress(
+                        {"event": "page", "source": unit.source, "stream": unit.stream,
+                         "partition": unit.partition, "window": unit.window_id,
+                         "pages": work.counts["pages"], "records": work.counts["fetched"]}
+                    )  # fmt: skip
                 if page.next_parts is not None and len(writer.parts) > checkpointed and self.resumable():
                     writer.close()  # flush so everything written so far is safely in staging
                     rejected.close()
@@ -914,6 +926,7 @@ async def run_project(
     windows: Mapping[tuple[str, str], list[Window]] | None = None,
     retry_of: str | None = None,
     notify_transport: httpx.AsyncBaseTransport | None = None,
+    progress: Progress | None = None,
 ) -> RunResult:
     from due import observe
 
@@ -936,7 +949,11 @@ async def run_project(
             project, chosen, run_id, result.lake, resolver, notify_transport
         )
     salt = resolver.resolve(project.project.pii.salt) if project.project.pii.salt else ""
-    ctx = _RunContext(project, lakes, result, run_id, now, engine, salt, clock, dry_run, windows, retry)
+    ctx = _RunContext(
+        project, lakes, result, run_id, now, engine, salt, clock, dry_run, windows, retry, progress
+    )
+    if progress is not None:
+        progress({"event": "run.started", "run_id": run_id, "dry_run": dry_run})
     for src_name, names in chosen.items():
         src: EffectiveSource = project.sources[src_name]
         streams = {n: s.spec for n, s in src.streams.items()}
@@ -968,6 +985,8 @@ async def run_project(
         }
         await observe.finish(project, result, summary, store, resolver, chosen, notify_transport)
         store.write_json(run_summary(run_id), summary)
+    if progress is not None:
+        progress({"event": "run.finished", "run_id": run_id, "exit_code": result.exit_code})
     return result
 
 
@@ -984,6 +1003,15 @@ class _RunContext:
     dry_run: bool
     windows: Mapping[tuple[str, str], list[Window]] | None
     retry: RetryPlan | None
+    progress: Progress | None = None
+
+    def _tell(self, event: str, unit: UnitResult) -> None:
+        if self.progress is not None:
+            self.progress(
+                {"event": event, "source": unit.source, "stream": unit.stream, "partition": unit.partition,
+                 "window": unit.window, "status": unit.status, "error": unit.error,
+                 "counts": dict(unit.counts or {})}
+            )  # fmt: skip
 
     def _unit(self, src: str, name: str, unit: UnitPlan, status: str, error: str | None = None) -> UnitResult:
         return UnitResult(
@@ -1082,6 +1110,7 @@ class _RunContext:
                 pii=stream_pii(stream, self.salt, self.project.project.pii),
                 lock=lock,
                 clock=self.clock,
+                progress=self.progress,
             )
             for unit in units:
                 if unit.up_to_date:
@@ -1089,7 +1118,9 @@ class _RunContext:
                 elif self.dry_run:
                     self.result.units.append(self._unit(src, name, unit, "planned"))
                 else:
+                    self._tell("unit.started", self._unit(src, name, unit, "running"))
                     await self._execute(runner, unit, parents, src, name)
+                    self._tell("unit.finished", self.result.units[-1])
         finally:
             lock.release()
 

@@ -1,0 +1,20 @@
+{% from "macros.html" import result_box %}
+<div id="source-editor" class="card">
+  <form hx-post="/sources/{{ name }}" hx-target="#source-editor" hx-swap="outerHTML" hx-disabled-elt="button">
+    <p class="muted">Edit the YAML directly; comments and layout are kept exactly as typed. Save validates the whole project first and leaves the file unchanged when something is wrong.</p>
+    <textarea class="yaml" name="yaml" spellcheck="false">{{ text }}</textarea>
+    <div class="actions">
+      <button name="action" value="validate">Validate</button>
+      {% if streams %}
+      <label class="choice">stream
+        <select name="stream">{% for s in streams %}<option {% if s == stream %}selected{% endif %}>{{ s }}</option>{% endfor %}</select>
+      </label>
+      <button name="action" value="preview">Preview ▸</button>
+      <button name="action" value="doctor">Doctor ▸</button>
+      {% endif %}
+      <button class="primary" name="action" value="save">Save</button>
+      <span class="htmx-indicator muted">working…</span>
+    </div>
+  </form>
+  {{ result_box(result) }}
+</div>

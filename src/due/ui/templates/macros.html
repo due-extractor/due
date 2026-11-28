@@ -1,0 +1,43 @@
+{# Shared pieces. Markers and help text come from the spec field catalog (UI_WIREFRAMES design principles). #}
+{% macro marker(path) -%}
+  {%- set f = field(path) -%}
+  {%- if f and f.tag == "mandatory" %} <span class="req" title="required">*</span>
+  {%- elif f and f.tag == "conditional" %} <span class="req" title="required {{ f.condition }}">*</span>
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro help(path) -%}
+  {%- set f = field(path) -%}
+  {%- if f %}<span class="help">{{ f.description | md }}{% if f.tag == "optional" and f.default_text %} · optional, default {{ f.default_text }}{% elif f.tag == "conditional" %} · required {{ f.condition }}{% endif %}</span>{% endif -%}
+{%- endmacro %}
+
+{% macro result_box(r) -%}
+{% if r %}
+<div class="result {% if r.ok %}ok{% elif r.ok is sameas false %}fail{% endif %}" role="status">
+  <div class="title">{% if r.ok %}✔{% elif r.ok is sameas false %}✖{% endif %} {{ r.title }}</div>
+  {% if r.lines %}<ul>{% for line in r.lines %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
+  {% if r.checks %}
+  <table>
+    <thead><tr><th>check</th><th>status</th><th>detail</th></tr></thead>
+    <tbody>
+    {% for c in r.checks %}<tr><td>{{ c.name }}</td><td class="status {{ c.status }}">{{ c.status }}</td><td>{{ c.message }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</div>
+{% if r.table and r.table.rows %}
+<div class="table-wrap">
+  <table>
+    <thead><tr>{% for c in r.table.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+    <tbody>
+    {% for row in r.table.rows %}<tr>{% for v in row %}<td class="mono">{{ cell(v) }}</td>{% endfor %}</tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endif %}
+{%- endmacro %}
+
+{% macro status_of(code) -%}
+<span class="status {{ 'ok' if code == 0 else 'fail' }}">{{ '● ok' if code == 0 else '✖ exit ' ~ code }}</span>
+{%- endmacro %}

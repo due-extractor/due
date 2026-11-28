@@ -351,7 +351,7 @@ All APIs below responded on 2026-11-27.
 - **M5. Integrity and PII** ✅ (2026-11-28; checked on all 17 real connectors, Windows and Linux): pagination integrity, required key and cursor fields, `reconcile_total`, `min_records`, `volume_collapse`, `max_rejected_ratio`, PII detection and actions.
 - **M6. Alerting and observability** ✅ (2026-11-28; delivery tested over real HTTP, while Slack, Teams, PagerDuty and SMTP are checked by payload and protocol only): 7 channels, alert rules and throttling, JSON logs, HTML report, OTel and OpenLineage, `due runs`.
 - **M7. Developer UX** ✅ (2026-11-28; every command run against real APIs on Windows and Linux, while `schedule add` is tested with mocks and dry runs only): `init` (URL/curl/HAR/Postman/OpenAPI), `doctor`, `test`, `plan`, `preview`, `discover`, `query`, `diff`, `state`, `schedule`.
-- **M8. Local UI:** `due ui` with spec builder, live preview, integrity and PII, alerts, destination and schedule screens.
+- **M8. Local UI** ✅ (2026-11-28; wizard, editor, live runs and settings driven against real APIs on Windows and Linux; a real schedule registration from the UI is not yet tested): `due ui` with spec builder, live preview, integrity and PII, alerts, destination and schedule screens.
 
 ### Staged releases (approved 2026-11-27)
 Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase 4 testing for its own scope, and the full test pass gates 1.0.
@@ -362,7 +362,7 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 | **0.3** ✅ `v0.3.1` on PyPI as `due-extractor`, 2026-11-28 (`v0.3.0` was tagged but never published) | M4: S3/GCS/ADLS, all formats, CDC, rerun guarantees G1–G7, locking, retention, `due retry` | Production-safe incremental loads to a cloud lake |
 | **0.5** ✅ `v0.5.0` on PyPI as `due-extractor`, 2026-11-28 | M5 + M6: integrity checks, PII, alerting, HTML report | Trusted, monitored extraction |
 | **0.7** ✅ `v0.7.0` on PyPI as `due-extractor`, 2026-11-28 | M7: `init`, `doctor`, `test`, `plan`, `preview`, `query`, `diff`, `schedule` | Fast setup and easy maintenance |
-| **0.9** | M8: `due ui` | No-code users; v1 feature-complete beta |
+| **0.9** ✅ built 2026-11-28 (not yet tagged or published) | M8: `due ui` | No-code users; v1 feature-complete beta |
 | **1.0** | Hardening: full Phase 4 across all tiers, docs site, spec format frozen | Stable public release |
 
 **Rules:**
@@ -416,6 +416,43 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
   - Param defaults are used when the variable isn't set.
 
 **Clarification C4, 2026-11-28 (found in M4):** Avro output with zstd on Python < 3.14 needs `backports.zstd` (fastavro uses the stdlib `compression.zstd` from 3.14). It's now part of the `zstd` extra, and `due run` fails before any request if it's missing. Packaging only, not breaking.
+
+**M8 notes, 2026-11-28.**
+- **`due ui`** (extra `ui`: Starlette, uvicorn, ruamel.yaml) serves one project on loopback only. A non-loopback `--host` is refused.
+- **Access control:**
+  - A random session token is printed once. Opening the printed address swaps it for an HttpOnly, SameSite=Strict cookie.
+  - `Host` must be the loopback address and port, which blocks DNS rebinding.
+  - State-changing requests need a same-origin `Origin` or `Referer`.
+  - A strict CSP: scripts from the server only, no framing. Alpine.js needs `'unsafe-eval'`.
+- **Frontend:** server-rendered Jinja templates with htmx 2.0.4 and Alpine.js 3.14.9, vendored from npm and checked against npm's sha512 integrity hashes. Licence files ship with them. No CDN and no build step.
+- **New-source wizard** (8 steps, per UI_WIREFRAMES):
+  - Connect uses `due init`'s importers (URL, curl, OpenAPI, Postman, HAR; files are read in the browser).
+  - Auth: none, API key, bearer or basic.
+  - Request & pages runs the doctor. Records shows a preview table. Keys & incremental uses suggestions from the preview.
+  - Integrity & PII: per-field actions plus the four completeness checks.
+  - Destination & schedule: test write and a cron preset.
+  - Review: editable YAML, Validate & estimate, then Save / Save & run / Save & schedule.
+  - Field markers and help text come from the spec field catalog.
+- **Secrets typed in the UI** stay in memory until Save, then go to the OS keyring (`${keyring:due/NAME}`, `keyring` extra) or the project's `.env` (added to `.gitignore`). They never go into the YAML.
+- **Source editor:** raw YAML, validated as typed, with Preview and Doctor. Save validates the whole project and leaves the file unchanged on errors.
+- **Settings:** destination and PII defaults are edited by ruamel round-trip, so comments and order are kept.
+  - A change goes into the active profile's block when that profile overrides it.
+  - Each alert channel has a "Send test alert" button, and there's a raw `due_project.yaml` editor.
+  - Any change that doesn't validate is rolled back.
+- **Runs:** each run gets its own thread and event loop.
+  - The runner has an optional `progress` callback (`run.started`, `unit.started`, `page`, `unit.finished`, `run.finished`). The live page streams it over server-sent events.
+  - Run history, run detail, the HTML report (served with its own CSP) and Retry failed all work.
+- **Schedules page** lists, adds and removes entries through `due.devx.schedule`.
+- **JSON API** per LLD §9: project, sources GET/PUT, probe, preview, doctor, plan, runs (start, poll, SSE), schedules, secrets.
+- **Found while testing, fixed:**
+  - Validating a draft without a project file failed (no name or spec_version). Defaults are now used.
+  - The source editor re-dumped YAML before validating, so line numbers were wrong. It now validates the text as typed.
+  - The settings form wrote the top-level `destination` while the active profile overrode it. It now writes to the profile.
+  - Live counters reset to 0 when a unit ended at a limit.
+- **Not done (documented):**
+  - The wireframe's "Next run" column on the home page.
+  - Settings forms for network, retention and profiles: these use the raw project editor.
+  - The wizard edits auth types none / api_key / bearer / basic. Others (OAuth2, chain, hook) are edited in YAML.
 
 **M7 notes, 2026-11-28.**
 - **`due init`:** drafts a commented source file from a URL, a curl command, a HAR file, a Postman collection or an OpenAPI 3 / Swagger 2 document.
@@ -517,4 +554,4 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 1. Rotate the leaked Slack webhook (D1).
 2. Create the new `due` GitHub repo (empty for now).
 3. ~~Design review~~ ✅ approved 2026-11-27, spec v1 frozen.
-4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅ · ~~M3 (sources, pagination, decoders, `due preview`)~~ ✅. ~~local NDJSON sink + `due run`~~ ✅. **Release 0.1 is feature-complete** (local `file://` lake). ~~M4 (cloud storage via fsspec, Parquet/CSV/Avro, delete detection, resume, `matrix_from`, retention, backfill, retry, crash suite)~~ ✅. **Release 0.3 is published as `due-extractor` 0.3.1** (it includes 0.1; `v0.3.0` was tagged but never published). ~~M5 (integrity checks and PII)~~ ✅ · ~~M6 (alerting and observability)~~ ✅. **Release 0.5 is published** (`due-extractor` 0.5.0). ~~M7 (developer UX)~~ ✅. **Release 0.7 is published** (`due-extractor` 0.7.0). **Next: M8** (local UI).
+4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅ · ~~M3 (sources, pagination, decoders, `due preview`)~~ ✅. ~~local NDJSON sink + `due run`~~ ✅. **Release 0.1 is feature-complete** (local `file://` lake). ~~M4 (cloud storage via fsspec, Parquet/CSV/Avro, delete detection, resume, `matrix_from`, retention, backfill, retry, crash suite)~~ ✅. **Release 0.3 is published as `due-extractor` 0.3.1** (it includes 0.1; `v0.3.0` was tagged but never published). ~~M5 (integrity checks and PII)~~ ✅ · ~~M6 (alerting and observability)~~ ✅. **Release 0.5 is published** (`due-extractor` 0.5.0). ~~M7 (developer UX)~~ ✅. **Release 0.7 is published** (`due-extractor` 0.7.0). ~~M8 (local UI)~~ ✅. **Release 0.9 is feature-complete** (not yet published). **Next: 1.0 hardening** (full Phase 4 across tiers, docs site, spec format frozen).

@@ -20,3 +20,8 @@ v1 includes a no-code UI, but DUE must stay lightweight, and the UI must never b
 - Anything built in the UI can be committed to git and run headless, unchanged.
 - Design and branding are covered in [UI_WIREFRAMES.md](../design/UI_WIREFRAMES.md).
 - A richer SPA can replace the frontend later without touching the engine.
+
+## Implementation notes (M8, 2026-11-28)
+- **Vendored assets:** htmx 2.0.4 (0BSD) and Alpine.js 3.14.9 (MIT), taken from the npm registry and checked against npm's sha512 integrity hashes. They're stored in `src/due/ui/static/vendor/` with their licence texts.
+- **CSP:** `script-src 'self' 'unsafe-eval'`. Alpine's standard build evaluates expressions with `Function()`. There are no inline scripts, and templates never put server values inside Alpine expressions.
+- **Session:** the token from the terminal URL becomes an HttpOnly, SameSite=Strict cookie. The `Host` and `Origin` checks are as decided above.

@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ name }}{% endblock %}
+{% block content %}
+<div class="spread">
+  <h1>Source <code>{{ name }}</code> <span class="muted mono">sources/{{ file }}</span></h1>
+  <button class="primary" hx-post="/sources/{{ name }}/run">Run now ▸</button>
+</div>
+{% include "_source.html" %}
+{% endblock %}

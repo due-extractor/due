@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% from "macros.html" import status_of %}
+{% block title %}Home{% endblock %}
+{% block content %}
+{% if not has_project %}
+<div class="card">
+  <h1>No DUE project here yet</h1>
+  <p class="muted">There is no <code>due_project.yaml</code> in this folder. Create one (with a local lake in <code>./lake</code>), then add your first source.</p>
+  <div class="actions">
+    <button class="primary" hx-post="/project">Create project</button>
+    <a class="button" href="/wizard">New source (creates the project on save)</a>
+  </div>
+</div>
+{% endif %}
+
+{% for e in errors %}{% if loop.first %}<div class="result fail"><div class="title">✖ The project does not load</div><ul>{% endif %}<li>{{ e }}</li>{% if loop.last %}</ul><p class="muted">Fix it in <a href="/settings">Settings</a> or the source editor.</p></div>{% endif %}{% endfor %}
+
+<div class="spread">
+  <h1>Sources</h1>
+  <div class="row">
+    {% if rows %}<button hx-post="/run" hx-confirm="Run every source now?">Run all ▸</button>{% endif %}
+    <a class="button primary" href="/wizard">+ New source</a>
+  </div>
+</div>
+{% if rows %}
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Source</th><th>Streams</th><th>Last run</th><th>Status</th><th>File</th><th></th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr>
+    <td><a href="/sources/{{ r.name }}"><strong>{{ r.name }}</strong></a></td>
+    <td class="num">{{ r.streams if r.streams is not none else "?" }}</td>
+    <td>{% if r.summary %}<a href="/runs/{{ r.summary.run_id }}" class="mono">{{ (r.summary.started_at or "")[:16].replace("T", " ") }}</a>{% else %}<span class="muted">never</span>{% endif %}</td>
+    <td>
+      {% if r.status == "ok" %}<span class="status ok">● ok</span>
+      {% elif r.status == "warn" %}<span class="status warn">▲ warning</span>
+      {% elif r.status == "fail" %}<span class="status fail">✖ failed</span>
+      {% else %}<span class="muted">-</span>{% endif %}
+    </td>
+    <td class="mono muted">sources/{{ r.file }}</td>
+    <td class="row">
+      <button class="small" hx-post="/sources/{{ r.name }}/run">Run ▸</button>
+      <a href="/sources/{{ r.name }}">Edit</a>
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<div class="card muted">No sources yet. Paste an API URL or a curl command in <a href="/wizard">New source</a>.</div>
+{% endif %}
+
+<div class="spread">
+  <h2>Recent runs</h2>
+  <a href="/runs">View all →</a>
+</div>
+{% if recent %}
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Run</th><th>Started</th><th>Outcome</th><th>Units</th><th>Written</th><th>Notable</th></tr></thead>
+  <tbody>
+  {% for s in recent %}
+  {% set written = s.units | map(attribute="counts") | map(attribute="written", default=0) | map("int") | sum %}
+  {% set notable = s.events | default([]) | selectattr("severity", "in", ["error", "warning"]) | list %}
+  <tr>
+    <td><a class="mono" href="/runs/{{ s.run_id }}">{{ s.run_id[:10] }}…</a></td>
+    <td class="mono">{{ (s.started_at or "")[:19].replace("T", " ") }}</td>
+    <td>{{ status_of(s.exit_code | int) }}</td>
+    <td class="num">{{ s.units | length }}</td>
+    <td class="num">{{ "{:,}".format(written) }}</td>
+    <td>{% if notable %}{{ notable[0].event }}: {{ notable[0].message }}{% if notable | length > 1 %} (+{{ notable | length - 1 }}){% endif %}{% else %}<span class="muted">-</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<div class="card muted">No runs yet.</div>
+{% endif %}
+{% endblock %}

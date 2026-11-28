@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Running {{ job.label }}{% endblock %}
+{% block content %}
+<div data-events="/jobs/{{ job.id }}/events">
+  <div class="spread">
+    <h1>Run: {{ job.label }}</h1>
+    <div class="row">
+      <span data-job-state class="status {{ 'running' if not job.done else ('ok' if job.exit_code == 0 else 'fail') }}">{{ "running" if not job.done else "finished" }}</span>
+      <a class="button" data-run-link {% if job.run_id %}href="/runs/{{ job.run_id }}"{% else %}hidden{% endif %}>Run details</a>
+    </div>
+  </div>
+  <p class="muted">Started {{ job.started_at[:19].replace("T", " ") }} UTC. Progress streams live; leaving this page does not stop the run.</p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Stream</th><th>Partition</th><th>Window</th><th>Progress</th><th>Pages</th><th>Records</th><th>Status</th></tr></thead>
+    <tbody class="units"></tbody>
+  </table>
+  </div>
+  <h2>Events</h2>
+  <div class="card events" aria-live="polite"></div>
+</div>
+{% endblock %}

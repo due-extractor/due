@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "macros.html" import status_of %}
+{% block title %}Runs{% endblock %}
+{% block content %}
+<h1>Runs</h1>
+{% for e in errors %}<div class="result fail">{{ e }}</div>{% endfor %}
+{% if summaries %}
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Run</th><th>Started</th><th>Profile</th><th>Outcome</th><th>Units</th><th>Failed</th><th>Written</th><th>Alerts sent</th></tr></thead>
+  <tbody>
+  {% for s in summaries %}
+  {% set written = s.units | map(attribute="counts") | map(attribute="written", default=0) | map("int") | sum %}
+  {% set bad = s.units | selectattr("status", "in", ["failed", "limit"]) | list | length %}
+  <tr>
+    <td><a class="mono" href="/runs/{{ s.run_id }}">{{ s.run_id }}</a>{% if s.retry_of %} <span class="muted">retry</span>{% endif %}</td>
+    <td class="mono">{{ (s.started_at or "")[:19].replace("T", " ") }}</td>
+    <td>{{ s.profile or "-" }}</td>
+    <td>{{ status_of(s.exit_code | int) }}</td>
+    <td class="num">{{ s.units | length }}</td>
+    <td class="num">{{ bad }}</td>
+    <td class="num">{{ "{:,}".format(written) }}</td>
+    <td>{{ ((s.alerts or {}).sent or {}).keys() | join(", ") or "-" }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<div class="card muted">No runs yet.</div>
+{% endif %}
+{% endblock %}

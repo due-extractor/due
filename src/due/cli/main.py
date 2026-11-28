@@ -742,3 +742,6 @@ def run() -> None:
 
 # M7 developer commands register themselves on `app` (kept in their own module)
 from due.cli import devx as _devx  # noqa: E402, F401
+
+# M8 local UI command (`due ui`; imports the [ui] extra lazily)
+from due.cli import ui as _ui  # noqa: E402, F401

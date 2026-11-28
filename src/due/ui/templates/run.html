@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% from "macros.html" import status_of %}
+{% block title %}Run {{ s.run_id }}{% endblock %}
+{% block content %}
+{% set bad = s.units | selectattr("status", "in", ["failed", "limit"]) | list %}
+<div class="spread">
+  <h1>Run <code>{{ s.run_id }}</code></h1>
+  <div class="row">
+    {% if has_report %}<a class="button" href="/runs/{{ s.run_id }}/report" target="_blank" rel="noopener">Open HTML report</a>{% endif %}
+    {% if bad %}<button class="primary" hx-post="/runs/{{ s.run_id }}/retry">Retry failed ▸</button>{% endif %}
+  </div>
+</div>
+<p>{{ status_of(s.exit_code | int) }} · profile {{ s.profile or "-" }} · started <span class="mono">{{ s.started_at }}</span> · finished <span class="mono">{{ s.finished_at }}</span> · DUE {{ s.due_version }}{% if s.retry_of %} · retry of <a href="/runs/{{ s.retry_of }}">{{ s.retry_of }}</a>{% endif %}</p>
+
+<h2>Units</h2>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Stream</th><th>Partition</th><th>Window</th><th>Status</th><th>Pages</th><th>Fetched</th><th>Written</th><th>Rejected</th><th>Detail</th></tr></thead>
+  <tbody>
+  {% for u in s.units %}
+  {% set c = u.counts or {} %}
+  <tr>
+    <td class="mono">{{ u.source }}.{{ u.stream }}</td>
+    <td class="mono">{{ u.partition or "-" }}</td>
+    <td class="mono">{{ u.window }}</td>
+    <td class="status {{ u.status }}">{{ u.status }}</td>
+    <td class="num">{{ c.pages or 0 }}</td>
+    <td class="num">{{ "{:,}".format(c.fetched or 0) }}</td>
+    <td class="num">{{ "{:,}".format(c.written or 0) }}</td>
+    <td class="num">{{ c.rejected or 0 }}</td>
+    <td>{{ u.error or "" }}{% for i in u.integrity or [] %}{% if i.status != "pass" %}<div class="status {{ i.status }}">{{ i.check }}: {{ i.message }}</div>{% endif %}{% endfor %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+{% if s.events %}
+<h2>Events</h2>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Severity</th><th>Event</th><th>Where</th><th>Message</th></tr></thead>
+  <tbody>
+  {% for e in s.events %}
+  <tr><td class="status {{ 'fail' if e.severity == 'error' else ('warn' if e.severity == 'warning' else '') }}">{{ e.severity }}</td><td class="mono">{{ e.event }}</td><td class="mono">{{ e.source ~ "." ~ e.stream if e.source else "run" }}</td><td>{{ e.message }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+{% if s.warnings %}<h2>Warnings</h2><ul>{% for w in s.warnings %}<li>{{ w }}</li>{% endfor %}</ul>{% endif %}
+{% endblock %}

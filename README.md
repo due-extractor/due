@@ -74,6 +74,11 @@
 - **`due query "SQL"`** runs DuckDB over the lake's current data (`<source>__<stream>` and `…__latest` views). **`due diff RUN_A RUN_B`** compares two runs row by row.
 - **`due schedule add|list|remove`** registers runs with cron or Windows Task Scheduler. **`due schedule export --to github-actions|airflow|cloud-scheduler|eventbridge`** writes a template.
 
+**M8 (local UI) is built**, so **release 0.9 is feature-complete** (not yet published):
+- **`due ui`** (`pip install "due-extractor[ui]"`) opens a local web UI on `127.0.0.1` only, signed in with a one-time token from the terminal.
+- **New-source wizard:** paste a URL or curl command (or import OpenAPI, Postman or HAR). Then set auth, paging, records, keys, incremental loading, PII and integrity checks by clicking, with a live preview and doctor at each step. It saves plain YAML, and secrets go to the OS keyring or `.env`, never into the YAML.
+- **Other screens:** a source editor, run now with live progress, run history and reports with Retry failed, schedules, and settings (destination, PII defaults, test alerts). Settings edits keep your comments.
+
 ## Install
 ```powershell
 pipx install "due-extractor[parquet]"     # or: uv tool install due-extractor
@@ -98,6 +103,7 @@ uv run due runs -C connectors
 uv run due init my-project --from-url "https://dummyjson.com/users?limit=30&skip=0"
 uv run due doctor dummyjson.users -C my-project
 uv run due query "SELECT count(*) FROM dummyjson__users__latest" -C my-project
+uv run due ui -C my-project      # needs the [ui] extra (included in the dev group)
 uv run due report <run_id> --open -C connectors
 ```
 

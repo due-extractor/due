@@ -447,6 +447,12 @@ result.ok, result.exit_code, result.units, result.events, result.report_path
 ---
 
 ## 9. UI HTTP API (localhost only, session token required)
+**M8 implementation notes:**
+- The UI lives in `due.ui`: `app` (factory), `security` (LocalOnly ASGI guard), `pages` (HTML routes), `api` (the JSON table below), `drafts` (wizard model), `jobs` (background runs), `settings` (ruamel edits) and `state`, plus `templates/` and `static/` (with htmx and Alpine vendored).
+- Live progress comes from `run_project(progress=...)` and is streamed at `GET /jobs/{id}/events` (and `/api/jobs/{id}/events`).
+- `POST /api/runs` returns a job id. `GET /api/runs/{id}` accepts a job id or a run id.
+- Forms are url-encoded and parsed without `python-multipart`.
+
 | Method + path | Engine call |
 |---|---|
 | `GET /api/project` | `load_project` |

@@ -1,0 +1,305 @@
+{% from "macros.html" import marker, help, result_box %}
+<div id="wizard" x-data="{ yaml: true }">
+<nav class="steps" aria-label="Wizard steps">
+  {% for s in steps %}
+    {% if draft %}
+    <a href="/wizard/{{ draft.id }}?step={{ s }}" hx-get="/wizard/{{ draft.id }}?step={{ s }}" hx-target="#wizard" hx-swap="outerHTML" hx-push-url="true" class="{{ 'current' if s == step else '' }}">{{ loop.index }} {{ step_titles[s] }}</a>
+    {% else %}
+    <a class="{{ 'current' if s == step else '' }}" aria-disabled="true">{{ loop.index }} {{ step_titles[s] }}</a>
+    {% endif %}
+  {% endfor %}
+</nav>
+
+<div class="wizard" :class="yaml ? '' : 'yaml-hidden'">
+<section class="card">
+{% if not draft %}
+  {# ---------------------------------------------------------------- 1 connect (new) #}
+  <form hx-post="/wizard" hx-target="#wizard" hx-swap="outerHTML" hx-disabled-elt="button">
+    <h2>How do you want to start?</h2>
+    {% set mode = form.mode or "url" %}
+    <div x-data="{ mode: null }" x-init="mode = $el.querySelector('input[name=mode]:checked').value">
+      <div class="row">
+        <label class="choice"><input type="radio" name="mode" value="url" @change="mode = 'url'" {% if mode == "url" %}checked{% endif %}> Paste a URL</label>
+        <label class="choice"><input type="radio" name="mode" value="curl" @change="mode = 'curl'" {% if mode == "curl" %}checked{% endif %}> Paste a curl command</label>
+        <label class="choice"><input type="radio" name="mode" value="openapi" @change="mode = 'openapi'" {% if mode == "openapi" %}checked{% endif %}> Import OpenAPI / Swagger</label>
+        <label class="choice"><input type="radio" name="mode" value="postman" @change="mode = 'postman'" {% if mode == "postman" %}checked{% endif %}> Import Postman</label>
+        <label class="choice"><input type="radio" name="mode" value="har" @change="mode = 'har'" {% if mode == "har" %}checked{% endif %}> Import HAR</label>
+      </div>
+      <label class="field"><span>Input <span class="req">*</span></span>
+        <textarea id="connect-text" name="text" rows="6" required placeholder="https://api.example.com/v1/items?per_page=50">{{ form.text or "" }}</textarea>
+        <span class="help" x-show="mode === 'url'">An API URL that returns JSON. It is called once to detect records, paging, keys and PII.</span>
+        <span class="help" x-show="mode === 'curl'" x-cloak>A curl command (e.g. "Copy as cURL" from the browser). Credentials become <code>${NAME}</code> placeholders; the value is used once, in memory, for the probe.</span>
+        <span class="help" x-show="mode === 'openapi'" x-cloak>The spec's URL, or paste / pick the document. Every list-returning GET becomes a stream; nothing else is called.</span>
+        <span class="help" x-show="mode === 'postman' || mode === 'har'" x-cloak>Paste the exported JSON, or pick the file below (it is read in the browser).</span>
+      </label>
+      <label class="field" x-show="mode !== 'url' && mode !== 'curl'" x-cloak><span>Or pick a file</span>
+        <input type="file" data-fill="#connect-text" accept=".json,.yaml,.yml,.har">
+      </label>
+    </div>
+    <label class="field"><span>Name</span>
+      <input type="text" name="name" value="{{ form.name or '' }}" placeholder="from the host name" pattern="[a-z][a-z0-9_]{0,62}">
+      <span class="help">Source name: lowercase letters, digits and underscores.</span>
+    </label>
+    <div class="actions"><button class="primary" type="submit">Probe ▸</button><span class="htmx-indicator muted">calling the API…</span></div>
+  </form>
+  {{ result_box(result) }}
+{% else %}
+  <form hx-post="/wizard/{{ draft.id }}" hx-target="#wizard" hx-swap="outerHTML" hx-disabled-elt="button">
+  <input type="hidden" name="step" value="{{ step }}">
+  {% set names = draft.streams | list %}
+  {% if step in ("request", "records", "keys", "integrity") and names | length > 1 %}
+  <label class="field"><span>Stream</span>
+    <select name="stream" hx-post="/wizard/{{ draft.id }}" hx-trigger="change" hx-target="#wizard" hx-swap="outerHTML" hx-include="closest form">
+      {% for n in names %}<option value="{{ n }}" {% if n == draft.stream %}selected{% endif %}>{{ n }}</option>{% endfor %}
+    </select>
+    <span class="help">This source has {{ names | length }} streams; settings below apply to the one selected.</span>
+  </label>
+  {% elif names %}<input type="hidden" name="stream" value="{{ draft.stream }}">{% endif %}
+
+  {% if step == "connect" %}
+    {# ---------------------------------------------------------------- 1 connect (done) #}
+    <h2>Connected: <code>{{ draft.name }}</code></h2>
+    <p class="muted">Base URL <code>{{ draft.source.base_url }}</code> · {{ names | length }} stream(s): {{ names | join(", ") }}</p>
+    <p><a href="/wizard">Start over with another input</a></p>
+    <div class="actions"><button class="primary" name="go" value="auth">Next →</button></div>
+
+  {% elif step == "auth" %}
+    {# ---------------------------------------------------------------- 2 auth #}
+    {% set auth = draft.source.auth or {} %}
+    {% set kind = auth.type or "none" %}
+    <h2>Authentication</h2>
+    <div x-data="{ kind: null }" x-init="kind = $refs.k.value">
+      <label class="field"><span>Type{{ marker("source.auth.type") }}</span>
+        <select name="auth_type" x-ref="k" @change="kind = $event.target.value">
+          {% for t in auth_types %}<option value="{{ t }}" {% if t == kind %}selected{% endif %}>{{ t }}</option>{% endfor %}
+          {% if kind not in auth_types %}<option value="{{ kind }}" selected>{{ kind }} (edit in YAML)</option>{% endif %}
+        </select>
+        {{ help("source.auth.type") }}
+      </label>
+      <div x-show="kind === 'api_key'" x-cloak>
+        <label class="field"><span>Sent in</span>
+          <select name="api_key_in">{% for w in ("header", "query") %}<option {% if auth["in"] == w %}selected{% endif %}>{{ w }}</option>{% endfor %}</select>
+          {{ help("source.auth[api_key].in") }}
+        </label>
+        <label class="field"><span>Header / parameter name</span>
+          <input type="text" name="api_key_name" value="{{ auth.name or 'X-API-Key' }}">
+          {{ help("source.auth[api_key].name") }}
+        </label>
+      </div>
+      <label class="field" x-show="kind === 'basic'" x-cloak><span>User name{{ marker("source.auth[basic].username") }}</span>
+        <input type="text" name="username" value="{{ auth.username or '' }}" autocomplete="off">
+      </label>
+      <div x-show="kind !== 'none'" x-cloak>
+        <label class="field"><span>Secret value</span>
+          <input type="password" name="secret" value="" autocomplete="new-password" placeholder="{{ 'leave empty to keep the current one' if auth else 'token, key or password' }}">
+          <span class="help">Never written to the YAML: the spec gets a <code>${NAME}</code> reference. The value stays in this process's memory until you save.</span>
+        </label>
+        <label class="field"><span>Store it in</span>
+          <span>
+            <label class="choice"><input type="radio" name="secret_store" value="keyring" {% if draft.secret_store == "keyring" %}checked{% endif %} {% if not has_keyring %}disabled{% endif %}> OS keyring{% if not has_keyring %} <span class="muted">(install the keyring extra)</span>{% endif %}</label>
+            <label class="choice"><input type="radio" name="secret_store" value="dotenv" {% if draft.secret_store == "dotenv" %}checked{% endif %}> project <code>.env</code> file (git-ignored)</label>
+            <label class="choice"><input type="radio" name="secret_store" value="env" {% if draft.secret_store == "env" %}checked{% endif %}> I'll set the environment variable myself</label>
+          </span>
+        </label>
+        {% if secret_names %}<p class="muted">Secrets held in memory for this draft: {{ secret_names | join(", ") }}</p>{% endif %}
+      </div>
+    </div>
+    <div class="actions">
+      <button name="action" value="probe">Test auth ▸</button>
+      <button class="primary" name="go" value="request">Next →</button>
+      <span class="htmx-indicator muted">working…</span>
+    </div>
+
+  {% elif step == "request" %}
+    {# ---------------------------------------------------------------- 3 request & pages #}
+    {% set req = stream.request or {} %}
+    {% set pg = stream.paginate or {} %}
+    {% set pkind = pg.type or "none" %}
+    <h2>Request and pagination</h2>
+    <label class="field"><span>Method</span>
+      <select name="method">{% for mth in ("GET", "POST", "PUT", "PATCH") %}<option {% if (req.method or "GET") == mth %}selected{% endif %}>{{ mth }}</option>{% endfor %}</select>
+    </label>
+    <label class="field"><span>Path</span>
+      <input type="text" name="path" value="{{ req.path or '' }}">
+      {{ help("streams.<name>.request.path") }}
+    </label>
+    <label class="field"><span>Query parameters</span>
+      <textarea name="params" rows="4" placeholder="per_page=100">{{ format_pairs(req.params) }}</textarea>
+      <span class="help">One <code>name=value</code> per line. Values may use <code>{{ "{{ … }}" }}</code> expressions and <code>${NAME}</code> secrets.</span>
+    </label>
+    <div x-data="{ kind: null }" x-init="kind = $refs.k.value">
+      <label class="field"><span>Pagination</span>
+        <select name="paginate_type" x-ref="k" @change="kind = $event.target.value">
+          {% for p in paginators %}<option value="{{ p }}" {% if p == pkind %}selected{% endif %}>{{ p }}</option>{% endfor %}
+          {% if pkind not in paginators %}<option value="{{ pkind }}" selected>{{ pkind }} (edit in YAML)</option>{% endif %}
+        </select>
+        {{ help("streams.<name>.paginate.type") }}
+      </label>
+      {% for p, keys in paginate_fields.items() %}
+      <div x-show="kind === '{{ p }}'" x-cloak>
+        {% for k in keys %}
+        <label class="field"><span>{{ k }}{{ marker("streams.<name>.paginate[" ~ p ~ "]." ~ k) }}</span>
+          <input type="text" name="pg_{{ k }}" value="{{ pg[k] if pg.type == p and pg[k] is not none else '' }}" {% if pg.type != p %}disabled{% endif %} x-bind:disabled="kind !== '{{ p }}'">
+          {{ help("streams.<name>.paginate[" ~ p ~ "]." ~ k) }}
+        </label>
+        {% endfor %}
+      </div>
+      {% endfor %}
+    </div>
+    <fieldset><legend>Limits</legend>
+      <label class="field"><span>Max pages</span><input type="number" name="max_pages" min="1" value="{{ (stream.limits or {}).max_pages or '' }}">{{ help("streams.<name>.limits.max_pages") }}</label>
+      <label class="field"><span>Max requests</span><input type="number" name="max_requests" min="1" value="{{ (stream.limits or {}).max_requests or '' }}">{{ help("streams.<name>.limits.max_requests") }}</label>
+    </fieldset>
+    <div class="actions">
+      <button name="action" value="doctor">Run doctor ▸</button>
+      <button class="primary" name="go" value="records">Next →</button>
+      <span class="htmx-indicator muted">checking the API…</span>
+    </div>
+
+  {% elif step == "records" %}
+    {# ---------------------------------------------------------------- 4 records #}
+    <h2>Records</h2>
+    <label class="field"><span>Records are at</span>
+      <input type="text" name="records" value="{{ stream.records or '' }}" placeholder="auto-detect">
+      {{ help("streams.<name>.records") }}
+    </label>
+    <p class="muted">Records land exactly as returned (EL, no transforms).</p>
+    <div class="actions">
+      <button name="action" value="preview">Preview ▸</button>
+      <button class="primary" name="go" value="keys">Next →</button>
+      <span class="htmx-indicator muted">fetching…</span>
+    </div>
+
+  {% elif step == "keys" %}
+    {# ---------------------------------------------------------------- 5 keys & incremental #}
+    {% set inc = stream.incremental %}
+    {% set fields_found = suggest.fields or [] %}
+    <h2>Keys and incremental loading</h2>
+    <datalist id="found-fields">{% for f in fields_found %}<option value="{{ f }}">{% endfor %}</datalist>
+    <label class="field"><span>Primary key</span>
+      <input type="text" name="primary_key" list="found-fields" value="{{ (stream.primary_key or []) | join(', ') }}">
+      <span class="help">{{ field("streams.<name>.primary_key").description | md }}{% if suggest.primary_key %} · suggested: <code>{{ suggest.primary_key }}</code> (unique in the sample){% endif %}{% if not fields_found %} · run Preview on the Records step to list the fields{% endif %}</span>
+    </label>
+    <div x-data="{ load: null }" x-init="load = $el.querySelector('input[name=load]:checked').value">
+      <label class="field"><span>Load type</span>
+        <span>
+          <label class="choice"><input type="radio" name="load" value="incremental" @change="load = 'incremental'" {% if inc %}checked{% endif %}> Incremental</label>
+          <label class="choice"><input type="radio" name="load" value="full" @change="load = 'full'" {% if not inc %}checked{% endif %}> Full refresh</label>
+        </span>
+      </label>
+      <div x-show="load === 'incremental'" x-cloak>
+        <label class="field"><span>Cursor field{{ marker("streams.<name>.incremental.cursor_field") }}</span>
+          <input type="text" name="cursor_field" list="found-fields" value="{{ inc.cursor_field if inc else (suggest.cursor[0] if suggest.cursor else '') }}">
+          <span class="help">{{ field("streams.<name>.incremental.cursor_field").description | md }}{% if suggest.cursor %} · suggested: <code>{{ suggest.cursor[0] }}</code> ({{ suggest.cursor[1] }}){% endif %}</span>
+        </label>
+        <label class="field"><span>Cursor type</span>
+          {% set ctype = (inc.cursor_type if inc and inc.cursor_type else (suggest.cursor[1] if suggest.cursor else "iso8601")) %}
+          <select name="cursor_type">{% for t in cursor_types %}<option {% if t == ctype %}selected{% endif %}>{{ t }}</option>{% endfor %}</select>
+        </label>
+        <label class="field"><span>Send as parameter</span><input type="text" name="param" value="{{ inc.param if inc and inc.param else '' }}" placeholder="since">{{ help("streams.<name>.incremental.param") }}</label>
+        <label class="field"><span>Start from</span><input type="text" name="start" value="{{ inc.start if inc and inc.start else '' }}" placeholder="2024-01-01">{{ help("streams.<name>.incremental.start") }}</label>
+        <label class="field"><span>Lookback</span><input type="text" name="lookback" value="{{ inc.lookback if inc and inc.lookback else '' }}" placeholder="1h">{{ help("streams.<name>.incremental.lookback") }}</label>
+      </div>
+      <div x-show="load === 'full'" x-cloak>
+        <label class="field"><span>Snapshot grain</span>
+          <select name="grain">{% for g in grains %}<option {% if (stream.full_refresh or {}).grain == g %}selected{% endif %}>{{ g }}</option>{% endfor %}</select>
+          {{ help("streams.<name>.full_refresh.grain") }}
+        </label>
+      </div>
+    </div>
+    <p class="muted">Reruns never duplicate data: each window replaces itself atomically.</p>
+    <div class="actions"><button class="primary" name="go" value="integrity">Next →</button></div>
+
+  {% elif step == "integrity" %}
+    {# ---------------------------------------------------------------- 6 integrity & PII #}
+    {% set rules = (stream.pii or {}).fields or {} %}
+    {% set found = suggest.pii or {} %}
+    {% set integ = stream.integrity or {} %}
+    <h2>PII</h2>
+    {% set pii_fields = (found.keys() | list) + (rules.keys() | reject("in", found) | list) %}
+    {% if pii_fields %}
+    <div class="table-wrap"><table>
+      <thead><tr><th>Field</th><th>Detected as</th><th>Action</th></tr></thead>
+      <tbody>
+      {% for f in pii_fields %}
+      <tr><td class="mono">{{ f }}</td><td>{{ found[f] or "rule in spec" }}</td>
+        <td><select name="pii__{{ f }}">{% for a in pii_actions %}<option {% if (rules[f] or "hash") == a %}selected{% endif %}>{{ a }}</option>{% endfor %}</select></td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}
+    <p class="muted">No PII found in the preview{% if not suggest.fields %} (run Preview on the Records step first){% endif %}. Detectors still run on every record; detected fields get the project's default action.</p>
+    {% endif %}
+    <h2>Completeness checks</h2>
+    <p class="muted">Did we get everything the API had? Business data-quality rules belong downstream (dbt, etc.).</p>
+    {% macro chk(integ, name, label, value_key=None, value_default="", step_attr="") %}
+    {% set cfg = integ[name] %}
+    <div class="row">
+      <label class="choice"><input type="checkbox" name="chk_{{ name }}" value="on" {% if cfg is defined and cfg is not none %}checked{% endif %}> {{ label }}</label>
+      {% if value_key %}<input type="number" name="chk_{{ name }}_value" {{ step_attr }} value="{{ cfg[value_key] if cfg and cfg[value_key] is not none else value_default }}">{% endif %}
+      <label class="choice">on failure <select name="chk_{{ name }}_action">{% for a in check_actions %}<option {% if (cfg.action if cfg and cfg.action else field("streams.<name>.integrity." ~ name ~ ".action").default) == a %}selected{% endif %}>{{ a }}</option>{% endfor %}</select></label>
+    </div>
+    {% endmacro %}
+    {{ chk(integ, "reconcile_total", "Reconcile with the API's own total") }}
+    {{ chk(integ, "min_records", "At least this many records per window", "value", "1", 'min="0" step="1"') }}
+    {{ chk(integ, "volume_collapse", "Volume above this fraction of recent runs", "min_ratio", "0.2", 'min="0.01" max="1" step="0.01"') }}
+    {{ chk(integ, "max_rejected_ratio", "At most this share of unparseable / keyless records", "value", "0.01", 'min="0" max="1" step="0.01"') }}
+    <div class="actions"><button class="primary" name="go" value="schedule">Next →</button></div>
+
+  {% elif step == "schedule" %}
+    {# ---------------------------------------------------------------- 7 destination & schedule #}
+    <h2>Destination</h2>
+    {% if destination %}
+    <p>Lake <code>{{ destination.url }}</code> · format <code>{{ destination.format }}</code> · compression <code>{{ destination.compression }}</code></p>
+    <p class="muted">The destination is shared by the project; change it in <a href="/settings">Settings</a>.</p>
+    {% else %}
+    <p class="muted">Saving creates <code>due_project.yaml</code> with a local lake in <code>./lake</code>; change it later in Settings.</p>
+    {% endif %}
+    <div class="actions"><button name="action" value="test_write">Test write ▸</button><span class="htmx-indicator muted">writing…</span></div>
+    <h2>Schedule</h2>
+    {% set chosen = draft.schedule %}
+    {% set preset_name = (presets.items() | selectattr("1", "equalto", chosen) | map(attribute="0") | first) if chosen else "none" %}
+    <div x-data="{ kind: null }" x-init="kind = $refs.k.value">
+      <label class="field"><span>Run</span>
+        <select name="schedule_kind" x-ref="k" @change="kind = $event.target.value">
+          <option value="none" {% if preset_name == "none" %}selected{% endif %}>not scheduled</option>
+          {% for name, expr in presets.items() %}<option value="{{ name }}" {% if preset_name == name %}selected{% endif %}>{{ name.replace("_", " ") }} ({{ expr }})</option>{% endfor %}
+          <option value="custom" {% if chosen and not preset_name %}selected{% endif %}>custom cron…</option>
+        </select>
+        <span class="help">Registered on "Save &amp; schedule" with cron (Linux, macOS) or Task Scheduler (Windows) on this machine.</span>
+      </label>
+      <label class="field" x-show="kind === 'custom'" x-cloak><span>Cron expression</span>
+        <input type="text" name="cron" value="{{ chosen if chosen and not preset_name else '' }}" placeholder="0 6 * * *">
+      </label>
+    </div>
+    <p class="muted">Alerts are configured for the whole project in <a href="/settings">Settings</a>.</p>
+    <div class="actions"><button class="primary" name="go" value="review">Next →</button></div>
+
+  {% elif step == "review" %}
+    {# ---------------------------------------------------------------- 8 review & save #}
+    <h2>Review and save</h2>
+    <label class="field"><span>YAML (editable)</span>
+      <textarea class="yaml" name="yaml" spellcheck="false">{{ yaml_text }}</textarea>
+    </label>
+    <label class="choice"><input type="checkbox" name="overwrite" value="yes"> replace the existing file if <code>sources/{{ draft.name }}.yaml</code> exists</label>
+    <div class="actions">
+      <button name="action" value="validate">Validate &amp; estimate ▸</button>
+      <button class="primary" name="action" value="save">Save</button>
+      <button name="action" value="save_run">Save &amp; run now ▸</button>
+      <button name="action" value="save_schedule" {% if not draft.schedule %}disabled title="choose a schedule on step 7 first"{% endif %}>Save &amp; schedule</button>
+      <span class="htmx-indicator muted">working…</span>
+    </div>
+  {% endif %}
+  </form>
+  {{ result_box(result) }}
+{% endif %}
+</section>
+
+<aside class="card yaml-panel" x-show="yaml">
+  <div class="spread"><strong>YAML</strong><button class="small" type="button" @click="yaml = false">hide</button></div>
+  <p class="muted">What will be saved{% if draft %} as <code>sources/{{ draft.name }}.yaml</code>{% endif %}. Secrets appear only as <code>${NAME}</code>.</p>
+  <pre>{{ yaml_text or "spec_version: 1\n# probe an API to start" }}</pre>
+</aside>
+</div>
+<p x-show="!yaml" x-cloak><button class="small" type="button" @click="yaml = true">show YAML</button></p>
+</div>
