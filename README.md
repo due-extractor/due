@@ -66,7 +66,7 @@
 - **`observe.log_format: json`** prints one JSON event per line for log shippers.
 - **OpenLineage** run events and **OpenTelemetry** metrics (the `otel` extra), both optional.
 
-**M7 (developer tools) is built**, so **release 0.7 is feature-complete** (not yet published):
+**M7 (developer tools) is built**, and released in **0.7** (`pipx install due-extractor`):
 - **`due init --from-url | --from-curl | --from-har | --from-postman | --from-openapi`** drafts a source file. It suggests records, pagination, key, cursor and PII rules. Credentials become `${NAME}` placeholders.
 - **`due doctor`** checks a stream against the live API: auth, pagination ends, page overlap, sort stability and rate headroom. **`due discover`** lists fields and suggests key, cursor and PII rules.
 - **`due plan`** shows what a run will do and roughly how many requests it will take.

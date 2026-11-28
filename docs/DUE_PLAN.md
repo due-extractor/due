@@ -361,7 +361,7 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 | **0.1** ✅ built 2026-11-28 (never tagged separately; included in 0.3) | M1–M3 + a minimal local sink (NDJSON, commit protocol) | Extracting any supported API to local disk from YAML |
 | **0.3** ✅ `v0.3.1` on PyPI as `due-extractor`, 2026-11-28 (`v0.3.0` was tagged but never published) | M4: S3/GCS/ADLS, all formats, CDC, rerun guarantees G1–G7, locking, retention, `due retry` | Production-safe incremental loads to a cloud lake |
 | **0.5** ✅ `v0.5.0` on PyPI as `due-extractor`, 2026-11-28 | M5 + M6: integrity checks, PII, alerting, HTML report | Trusted, monitored extraction |
-| **0.7** ✅ built 2026-11-28 (not yet tagged or published) | M7: `init`, `doctor`, `test`, `plan`, `preview`, `query`, `diff`, `schedule` | Fast setup and easy maintenance |
+| **0.7** ✅ `v0.7.0` on PyPI as `due-extractor`, 2026-11-28 | M7: `init`, `doctor`, `test`, `plan`, `preview`, `query`, `diff`, `schedule` | Fast setup and easy maintenance |
 | **0.9** | M8: `due ui` | No-code users; v1 feature-complete beta |
 | **1.0** | Hardening: full Phase 4 across all tiers, docs site, spec format frozen | Stable public release |
 
@@ -517,4 +517,4 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 1. Rotate the leaked Slack webhook (D1).
 2. Create the new `due` GitHub repo (empty for now).
 3. ~~Design review~~ ✅ approved 2026-11-27, spec v1 frozen.
-4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅ · ~~M3 (sources, pagination, decoders, `due preview`)~~ ✅. ~~local NDJSON sink + `due run`~~ ✅. **Release 0.1 is feature-complete** (local `file://` lake). ~~M4 (cloud storage via fsspec, Parquet/CSV/Avro, delete detection, resume, `matrix_from`, retention, backfill, retry, crash suite)~~ ✅. **Release 0.3 is published as `due-extractor` 0.3.1** (it includes 0.1; `v0.3.0` was tagged but never published). ~~M5 (integrity checks and PII)~~ ✅ · ~~M6 (alerting and observability)~~ ✅. **Release 0.5 is published** (`due-extractor` 0.5.0). ~~M7 (developer UX)~~ ✅. **Release 0.7 is feature-complete** (not yet published). **Next: M8** (local UI).
+4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅ · ~~M3 (sources, pagination, decoders, `due preview`)~~ ✅. ~~local NDJSON sink + `due run`~~ ✅. **Release 0.1 is feature-complete** (local `file://` lake). ~~M4 (cloud storage via fsspec, Parquet/CSV/Avro, delete detection, resume, `matrix_from`, retention, backfill, retry, crash suite)~~ ✅. **Release 0.3 is published as `due-extractor` 0.3.1** (it includes 0.1; `v0.3.0` was tagged but never published). ~~M5 (integrity checks and PII)~~ ✅ · ~~M6 (alerting and observability)~~ ✅. **Release 0.5 is published** (`due-extractor` 0.5.0). ~~M7 (developer UX)~~ ✅. **Release 0.7 is published** (`due-extractor` 0.7.0). **Next: M8** (local UI).
