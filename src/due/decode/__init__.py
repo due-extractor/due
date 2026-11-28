@@ -17,7 +17,7 @@ from typing import Any
 
 from due.decode import formats
 from due.decode.select import normalize
-from due.errors import DecodeError, DueError
+from due.errors import DecodeError, DueError, MissingExtra
 from due.spec import models as m
 from due.spec.loader import builtin_defaults
 
@@ -26,6 +26,8 @@ Body = bytes | Path
 _GZIP_MAGIC = b"\x1f\x8b"
 _ZIP_MAGIC = b"PK\x03\x04"
 _PARQUET_MAGIC = b"PAR1"
+_AVRO_MAGIC = bytes.fromhex("4f626a01")  # "Obj" + version 1
+_ZSTD_MAGIC = bytes.fromhex("28b52ffd")
 _BY_CONTENT_TYPE = (
     ("ndjson", "ndjson"), ("jsonl", "ndjson"), ("json", "json"), ("xml", "xml"),
     ("csv", "csv"), ("tab-separated", "tsv"), ("parquet", "parquet"),
@@ -33,7 +35,7 @@ _BY_CONTENT_TYPE = (
 )  # fmt: skip
 _BY_EXTENSION = {
     ".json": "json", ".ndjson": "ndjson", ".jsonl": "ndjson", ".xml": "xml", ".csv": "csv",
-    ".tsv": "tsv", ".txt": "text", ".log": "text", ".parquet": "parquet", ".xlsx": "excel",
+    ".tsv": "tsv", ".txt": "text", ".log": "text", ".parquet": "parquet", ".xlsx": "excel", ".avro": "avro",
 }  # fmt: skip
 
 
@@ -58,7 +60,7 @@ def _head(body: Body, size: int = len(_ZIP_MAGIC)) -> bytes:
 def _extension(name: str) -> str:
     name = name.split("?", 1)[0].lower()
     for ext in sorted(_BY_EXTENSION, key=len, reverse=True):
-        if name.endswith(ext) or name.endswith(ext + ".gz"):
+        if name.endswith((ext, ext + ".gz", ext + ".zst")):
             return _BY_EXTENSION[ext]
     return ""
 
@@ -68,6 +70,8 @@ def sniff(inp: DecodeInput) -> str:
     head = _head(inp.body)
     if head.startswith(_PARQUET_MAGIC):
         return "parquet"
+    if head.startswith(_AVRO_MAGIC):
+        return "avro"
     if head.startswith(_ZIP_MAGIC) and _extension(inp.url) == "excel":
         return "excel"
     ctype = (inp.content_type or "").lower()
@@ -95,6 +99,15 @@ def _gunzip(body: Body) -> Body:
     return gzip.decompress(body)
 
 
+def _unzstd(body: Body) -> bytes:
+    try:
+        import zstandard
+    except ImportError as exc:
+        raise MissingExtra("zstd", "zstd-compressed payloads") from exc
+    raw = body.read_bytes() if isinstance(body, Path) else body
+    return zstandard.ZstdDecompressor().stream_reader(io.BytesIO(raw)).read()
+
+
 def decode_records(
     inp: DecodeInput, spec: m.Decode, records: str | None, scalar_field: str
 ) -> Iterator[dict[str, Any]]:
@@ -103,6 +116,9 @@ def decode_records(
     archive = spec.archive
     head = _head(body)
     unpacked: Path | None = None
+    if archive is None and head.startswith(_ZSTD_MAGIC):
+        body = _unzstd(body)
+        head = _head(body)
     if archive == "gzip" or (archive is None and head.startswith(_GZIP_MAGIC)):
         body = _gunzip(body)
         unpacked = body if isinstance(body, Path) else None

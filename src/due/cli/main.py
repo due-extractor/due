@@ -211,8 +211,10 @@ def preview_cmd(
         f" · partition {result.partition} (1 of {result.partitions_available})" if result.partition else ""
     )
     window = f" · window {result.window}" if result.window else ""
-    out.print(f"[bold]{result.source}.{result.stream}[/bold]: {len(result.records)} record(s) from "
-              f"{result.pages} page(s), {result.requests} request(s){where}{window}")  # fmt: skip
+    out.print(
+        f"[bold]{result.source}.{result.stream}[/bold]: {len(result.records)} record(s) from "
+        f"{result.pages} page(s), {result.requests} request(s){where}{window}"
+    )
     if not result.records:
         return
     columns = result.fields[: int(builtin_defaults()["internal"]["extract"]["preview_columns"])]
@@ -245,8 +247,15 @@ def _cell(value: Any) -> str:
 # ---------------------------------------------------------------- run
 
 
-_STATUS_STYLE = {"committed": "green", "up_to_date": "dim", "planned": "cyan", "skipped": "yellow",
-                 "failed": "red", "limit": "yellow"}  # fmt: skip
+_JSON_INDENT = 2  # due: allow-literal — display formatting
+_STATUS_STYLE = {
+    "committed": "green",
+    "up_to_date": "dim",
+    "planned": "cyan",
+    "skipped": "yellow",
+    "failed": "red",
+    "limit": "yellow",
+}
 
 
 @app.command("run")
@@ -261,18 +270,66 @@ def run_cmd(
         bool, typer.Option("--dry-run", help="Plan units and windows; fetch nothing.")
     ] = False,
 ) -> None:
-    """Extract streams into the lake (release 0.1: local file:// lakes, NDJSON)."""
+    """Extract streams into the lake."""
     import asyncio
 
     from due.run.runner import run_project
 
     loaded = load_project(project, profile)
-    result = asyncio.run(run_project(loaded, selection, dry_run=dry_run))
+    _render_run(asyncio.run(run_project(loaded, selection, dry_run=dry_run)), dry_run)
+
+
+@app.command("backfill")
+def backfill_cmd(
+    selection: Annotated[str, typer.Argument(help="Incremental stream, as 'source.stream'.")],
+    start: Annotated[str, typer.Option("--from", help="Start (ISO date/time, UTC), inclusive.")],
+    end: Annotated[str, typer.Option("--to", help="End (ISO date/time, UTC), exclusive.")],
+    project: ProjectOpt = Path(),
+    profile: ProfileOpt = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="Plan the windows; fetch nothing.")] = False,
+) -> None:
+    """Re-extract an explicit time range. Existing windows are replaced; the watermark never moves back."""
+    import asyncio
+
+    from due.run.planner import backfill_windows
+    from due.run.runner import run_project
+    from due.spec.templating import _as_datetime
+
+    loaded = load_project(project, profile)
+    src_name, _, stream_name = selection.partition(".")
+    src = loaded.sources.get(src_name)
+    if src is None or stream_name not in src.streams:
+        raise ConfigError_(f"unknown stream '{selection}'")
+    stream = src.streams[stream_name].spec
+    if stream.incremental is None:
+        raise ConfigError_(f"'{selection}' is not incremental; backfill needs incremental windows")
+    lo, hi = _as_datetime(start), _as_datetime(end)
+    if lo >= hi:
+        raise ConfigError_("--from must be earlier than --to")
+    windows = {(src_name, stream_name): backfill_windows(stream, lo, hi)}
+    _render_run(asyncio.run(run_project(loaded, [selection], windows=windows, dry_run=dry_run)), dry_run)
+
+
+@app.command("retry")
+def retry_cmd(
+    run_id: Annotated[str, typer.Argument(help="Run whose failed units to re-run.")],
+    project: ProjectOpt = Path(),
+    profile: ProfileOpt = None,
+) -> None:
+    """Re-run only the failed units of a previous run, with their original (frozen) windows."""
+    import asyncio
+
+    from due.run.runner import run_project
+
+    loaded = load_project(project, profile)
+    _render_run(asyncio.run(run_project(loaded, retry_of=run_id)), False)
+
+
+def _render_run(result: Any, dry_run: bool) -> None:
     for warning in result.warnings:
         out.print(f"[yellow]warning[/yellow] {escape(warning)}")
-    table = Table(
-        pad_edge=False, title=f"run {result.run_id}" + (" (dry run)" if dry_run else ""), title_justify="left"
-    )
+    title = f"run {result.run_id}" + (" (dry run)" if dry_run else "")
+    table = Table(pad_edge=False, title=title, title_justify="left")
     for col in (
         "stream",
         "partition",
@@ -288,19 +345,36 @@ def run_cmd(
     for u in result.units:
         c = u.counts
         style = _STATUS_STYLE.get(u.status, "")
-        status = f"[{style}]{u.status}[/{style}]" + (" ↺" if u.superseded else "")
+        marks = (" ↺" if u.superseded else "") + (" ⟳" if u.resumed else "")
+        deleted = f" −{c['deleted']}" if c.get("deleted") else ""
         table.add_row(
-            escape(f"{u.source}.{u.stream}"), escape(u.partition or ""), escape(u.window), status,
-            str(c.get("written", "")), f"{c['inserted']}/{c['updated']}" if c else "",
+            escape(f"{u.source}.{u.stream}"),
+            escape(u.partition or ""),
+            escape(u.window),
+            f"[{style}]{u.status}[/{style}]{marks}",
+            f"{c.get('written', '')}{deleted}",
+            f"{c.get('inserted', 0)}/{c.get('updated', 0)}" if c else "",
             str(c.get("skipped_overlap", 0) + c.get("deduped", 0)) if c else "",
-            str(c.get("rejected", "")), str(c.get("pages", "")),
-        )  # fmt: skip
-    table.caption = f"lake: {result.lake} · ↺ = replaced the window's previous attempt"
+            str(c.get("rejected", "")),
+            str(c.get("pages", "")),
+        )
+    table.caption = f"lake: {result.lake} · ↺ replaced the window · ⟳ resumed · −n tombstones"
     out.print(table)
     for u in result.units:
         if u.error:
             err.print(f"[red]{escape(u.source)}.{escape(u.stream)}[/red]: {escape(u.error)}")
     raise typer.Exit(result.exit_code)
+
+
+def _stream_store(selection: str, project: Path, profile: str | None) -> tuple[Any, Any, Any]:
+    from due.lake.layout import StreamLayout
+    from due.run.runner import project_store
+
+    loaded = load_project(project, profile)
+    src_name, _, stream_name = selection.partition(".")
+    if src_name not in loaded.sources or stream_name not in loaded.sources[src_name].streams:
+        raise ConfigError_(f"unknown stream '{selection}'")
+    return loaded, project_store(loaded), StreamLayout(src_name, stream_name)
 
 
 @app.command("unlock")
@@ -311,27 +385,83 @@ def unlock_cmd(
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Do not ask for confirmation.")] = False,
 ) -> None:
     """Force-release a stream's lock left by a crashed or killed run (ADR-006)."""
-    from due.lake.layout import StreamLayout
-    from due.lake.store import LocalStore, lake_root
-
-    loaded = load_project(project, profile)
-    src_name, _, stream_name = selection.partition(".")
-    if src_name not in loaded.sources or stream_name not in loaded.sources[src_name].streams:
-        raise ConfigError_(f"unknown stream '{selection}'")
-    store = LocalStore(lake_root(loaded.project.destination.url, loaded.root))
-    path = StreamLayout(src_name, stream_name).lock
-    holder, _ = store.read_json(path)
+    _, store, layout = _stream_store(selection, project, profile)
+    holder, _ = store.read_json(layout.lock)
     if holder is None:
         out.print(f"{escape(selection)} is not locked")
         return
-    out.print(
-        f"lock held by run {holder.get('run_id')} on {holder.get('owner')}, "
-        f"expires {holder.get('expires_at')}"
-    )
+    owner, expires = holder.get("owner"), holder.get("expires_at")
+    out.print(f"lock held by run {holder.get('run_id')} on {owner}, expires {expires}")
     if not yes and not typer.confirm("Release it? Only do this if that run is no longer running"):
         raise typer.Exit(ExitCode.FAILED)
-    store.delete(path)
+    store.delete(layout.lock)
     out.print(f"[green]✔[/green] released the lock on {escape(selection)}")
+
+
+@app.command("state")
+def state_cmd(
+    action: Annotated[str, typer.Argument(help="show | reset")],
+    selection: Annotated[str, typer.Argument(help="Stream, as 'source.stream'.")],
+    project: ProjectOpt = Path(),
+    profile: ProfileOpt = None,
+    partition: Annotated[
+        str | None, typer.Option("--partition", help="Partition slug (default: all).")
+    ] = None,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Do not ask for confirmation.")] = False,
+) -> None:
+    """Show a stream's saved progress, or reset it so the next run starts from `incremental.start`."""
+    import json as _json
+
+    _, store, layout = _stream_store(selection, project, profile)
+    names = [n.removesuffix(".json") for n in store.list_dir(f"{layout.meta}/state")]
+    parts = [partition] if partition else names
+    if action == "show":
+        if not parts:
+            out.print(f"{escape(selection)} has no saved state yet")
+        for part in parts:
+            state, _ = store.read_json(f"{layout.meta}/state/{part}.json")
+            out.print(f"[bold]{escape(selection)}[/bold] partition {escape(part)}")
+            out.print(_json.dumps(state, indent=_JSON_INDENT, default=str), markup=False, highlight=False)
+        return
+    if action != "reset":
+        raise ConfigError_("action must be 'show' or 'reset'")
+    if not parts:
+        out.print(f"{escape(selection)} has no saved state")
+        return
+    question = f"Reset {len(parts)} partition state(s)? The next run re-extracts from the start (data stays)."
+    if not yes and not typer.confirm(question):
+        raise typer.Exit(ExitCode.FAILED)
+    for part in parts:
+        store.delete(f"{layout.meta}/state/{part}.json")
+        store.remove_tree(f"{layout.meta}/keys/{part}")
+    out.print(f"[green]✔[/green] reset {len(parts)} partition(s) of {escape(selection)}")
+
+
+@app.command("prune")
+def prune_cmd(
+    project: ProjectOpt = Path(),
+    profile: ProfileOpt = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="List what would be removed.")] = False,
+) -> None:
+    """Apply `retention` (keep_days / keep_runs): remove superseded attempts and old run summaries."""
+    from due.lake.layout import StreamLayout
+    from due.run.prune import prune
+    from due.run.runner import project_store
+
+    loaded = load_project(project, profile)
+    retention = loaded.project.retention
+    if retention.keep_days is None and retention.keep_runs is None:
+        out.print("retention is not configured (retention.keep_days / keep_runs); nothing to prune")
+        return
+    layouts = [StreamLayout(s, n) for s, src in loaded.sources.items() for n in src.streams]
+    report = prune(project_store(loaded), layouts, retention, dry_run=dry_run)
+    verb = "would remove" if dry_run else "removed"
+    out.print(
+        f"{verb} {len(report.removed_attempts)} superseded attempt(s) and {len(report.removed_runs)} "
+        f"run summary(ies); {report.kept_current} current attempt(s) untouched"
+    )
+    for item in report.removed_attempts:
+        out.print(f"  {escape(item)}")
 
 
 # ---------------------------------------------------------------- spec fields / schema
@@ -364,8 +494,14 @@ def spec_fields(
     if fmt != "table":
         raise ConfigError_("--format must be 'table' or 'markdown'")
     table = Table(pad_edge=False, caption="* mandatory · * when … conditional · 🔒 secret")
-    for col, style in (("field", "bold"), ("req", ""), ("type", "dim"), ("default", ""), ("rules", "dim"),
-                       ("description", "")):  # fmt: skip
+    for col, style in (
+        ("field", "bold"),
+        ("req", ""),
+        ("type", "dim"),
+        ("default", ""),
+        ("rules", "dim"),
+        ("description", ""),
+    ):
         table.add_column(col, style=style, overflow="fold")
     for e in entries:
         req = {"mandatory": "[red]*[/red]", "optional": "[dim]optional[/dim]"}.get(

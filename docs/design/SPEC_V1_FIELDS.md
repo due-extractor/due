@@ -247,7 +247,7 @@
 | `streams.<name>.steps.download.request.conditional` | optional | one of | none | none \| etag \| last_modified | Conditional requests to skip unchanged resources (HTTP 304). |
 | `streams.<name>.steps.download.extract` | optional | mapping → string | null (off) |  | Values to pick from the response (name → JMESPath) for later steps. |
 | `streams.<name>.decode` | optional | block | (block) |  | How the response body is parsed. |
-| `streams.<name>.decode.format` | optional | one of | auto | auto \| json \| ndjson \| xml \| csv \| tsv \| excel \| parquet \| text \| hook | Response format; auto = decided from Content-Type and file extension. |
+| `streams.<name>.decode.format` | optional | one of | auto | auto \| json \| ndjson \| xml \| csv \| tsv \| excel \| parquet \| avro \| text \| hook | Response format; auto = decided from Content-Type and file extension. |
 | `streams.<name>.decode.archive` | optional | one of | null (off) | zip \| gzip | Unpack an archive first (auto-detected when omitted). |
 | `streams.<name>.decode.member` | optional | string | null (off) |  | Glob selecting files inside a zip archive. |
 | `streams.<name>.decode.namespaces` | optional | mapping → string | null (off) |  | XML namespace prefixes used by the XPath selector. |

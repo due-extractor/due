@@ -26,9 +26,13 @@ class Window:
     start: Any  # datetime | int | None
     end: Any  # datetime | int | None
     kind: str = "incremental"
+    fixed_id: str | None = None  # retry of a full/snapshot window keeps its original id
 
     @property
     def id(self) -> str:
+        if self.fixed_id:
+            return self.fixed_id
+
         def part(v: Any) -> str:
             if isinstance(v, datetime):
                 return v.astimezone(UTC).strftime(_ID_FMT)

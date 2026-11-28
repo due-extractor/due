@@ -41,7 +41,7 @@ avro = ["fastavro>=1.9"]
 xml = ["lxml>=5.2"]
 http2 = ["httpx[http2]>=0.27"]
 excel = ["openpyxl>=3.1"]
-zstd = ["zstandard>=0.22"]
+zstd = ["zstandard>=0.22", "backports.zstd>=1.0; python_version < '3.14'"]
 query = ["duckdb>=1.0"]
 ui = ["starlette>=0.38", "uvicorn>=0.30", "ruamel.yaml>=0.18"]
 keyring = ["keyring>=25"]
@@ -67,6 +67,9 @@ dev = [
     "lxml>=5.2",
     "openpyxl>=3.1",
     "pyarrow>=16",
+    "fastavro>=1.9",
+    "zstandard>=0.22",
+    "backports.zstd>=1.0; python_version < '3.14'",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -92,7 +95,7 @@ plugins = ["pydantic.mypy"]
 warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
-module = ["jmespath.*", "keyring.*", "boto3.*", "google.*", "azure.*", "openpyxl.*", "pyarrow.*", "lxml.*", "defusedxml.*", "zstandard.*"]
+module = ["jmespath.*", "keyring.*", "boto3.*", "google.*", "azure.*", "openpyxl.*", "pyarrow.*", "lxml.*", "defusedxml.*", "zstandard.*", "fsspec.*", "s3fs.*", "gcsfs.*", "adlfs.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

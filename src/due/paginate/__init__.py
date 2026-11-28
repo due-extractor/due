@@ -83,6 +83,10 @@ class PageNumber:
         self.page += 1
         return _with_params(parts, self._params())
 
+    def restore(self, parts: RequestParts) -> None:
+        """Resume (G6): the page counter lives in the request."""
+        self.page = int(parts.params.get(self.spec.param, self.spec.start))
+
 
 @dataclass
 class OffsetLimit:
@@ -103,6 +107,9 @@ class OffsetLimit:
         if isinstance(total, int | float) and self.offset - self.spec.start >= total:
             return None
         return _with_params(parts, {self.spec.offset_param: self.offset})
+
+    def restore(self, parts: RequestParts) -> None:
+        self.offset = int(parts.params.get(self.spec.offset_param, self.spec.start))
 
 
 @dataclass
@@ -205,10 +212,17 @@ class LoopGuard:
         nxt = self.inner.next(parts, page)
         return self._check(nxt) if nxt is not None else None
 
+    def restore(self, parts: RequestParts) -> RequestParts:
+        """Resume from a checkpointed request (paginators that keep counters rebuild them)."""
+        restore = getattr(self.inner, "restore", None)
+        if callable(restore):
+            restore(parts)
+        return self._check(parts)
+
 
 def build_paginator(
     spec: m.Paginator, *, root: Path | None = None, context: Mapping[str, Any] | None = None
-) -> Paginator:
+) -> LoopGuard:
     """The paginator for a spec (time_window callers pass its `inner` spec, or get none)."""
     inner: Paginator
     if isinstance(spec, m.PageNumberPaginator):

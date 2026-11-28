@@ -256,7 +256,8 @@ def test_recovery_removes_orphans_and_rolls_state_forward(make_project: Any) -> 
     s.put_if_match(
         L.state(None), {"format": 1, "next_seq": 1, "windows": {}}, version
     )  # crash before state write
-    notes = recover(s, L)
+    notes, resumable = recover(s, L)
+    assert resumable == {}
     assert any("removed unfinished attempt ORPHAN" in n for n in notes)
     assert any("rolled state forward" in n for n in notes)
     assert not s.exists(L.manifest("ORPHAN"))
@@ -312,35 +313,59 @@ def test_child_stream_reads_parent_committed_output(make_project: Any) -> None:
     assert sorted(r["id"] for r in data_rows(root, "details")) == [10, 20]
 
 
-def test_selection_errors_and_unsupported_destinations(make_project: Any, tmp_path: Path) -> None:
+def test_selection_errors_and_missing_extras(make_project: Any, tmp_path: Path) -> None:
     root = make_project(PROJECT, {"demo.yaml": source("request: { path: /x }")})
     with pytest.raises(ConfigError, match="unknown source"):
         run(root, lambda r: httpx.Response(200), selection=["nope"])
     with pytest.raises(ConfigError, match="unknown stream"):
         run(root, lambda r: httpx.Response(200), selection=["demo.nope"])
-    with pytest.raises(ConfigError, match=r"arrive in 0\.3"):
-        lake_root("s3://bucket/raw", tmp_path)
-    parquet = make_project(
-        PROJECT, {"demo.yaml": source("request: { path: /x }\ndestination: { format: parquet }")}
+    import importlib.util
+
+    if importlib.util.find_spec("s3fs") is None:
+        from due.errors import MissingExtra
+        from due.lake.store import open_store
+
+        with pytest.raises(MissingExtra, match=r"due\[s3\]"):
+            open_store("s3://bucket/raw", tmp_path)
+    with pytest.raises(ConfigError, match="not a local lake"):
+        lake_root("memory://x", tmp_path)
+
+
+def test_matrix_from_partitions_and_delete_snapshots(make_project: Any) -> None:
+    extra = "  other:\n    request: { path: '/o/{{ partition.id }}' }\n    matrix_from: { stream: items, field: id }\n"
+    body = "request: { path: /x }\nprimary_key: id\ndeletes: { every: 7d }"
+    root = make_project(PROJECT, {"demo.yaml": source(body, extra_streams=extra)})
+
+    def h(r: httpx.Request) -> httpx.Response:
+        if r.url.path == "/x":
+            return httpx.Response(200, json=[{"id": 1}, {"id": 2}])
+        return httpx.Response(200, json=[{"from": r.url.path}])
+
+    result = run(root, h, selection=["demo.other", "demo.items"])
+    by = {(u.stream, u.partition, u.kind): u for u in result.units}
+    assert result.exit_code == 0
+    assert {("other", "id=1", "full"), ("other", "id=2", "full")} <= set(by)  # partitions from items' data
+    assert by[("items", None, "snapshot")].counts["deleted"] == 0  # first snapshot only records the keys
+    # a week later item 2 is gone: the snapshot lands a tombstone for it
+    later = run(
+        root,
+        lambda r: httpx.Response(200, json=[{"id": 1}]),
+        now=T0 + timedelta(days=8),
+        selection=["demo.items"],
     )
-    with pytest.raises(ConfigError, match=r"arrives in 0\.3"):
-        run(parquet, lambda r: httpx.Response(200, json=[]))
+    snap = next(u for u in later.units if u.kind == "snapshot")
+    assert snap.counts["deleted"] == 1
+    tombs = [r for r in data_rows(root) if r.get("_due_op") == "delete"]
+    assert [(t["id"], t["_due_window"].startswith("snapshot@")) for t in tombs] == [(2, True)]
 
 
-def test_matrix_from_and_deletes_are_flagged(make_project: Any) -> None:
+def test_matrix_from_without_feeder_data_fails_clearly(make_project: Any) -> None:
     extra = "  other:\n    request: { path: /o }\n    matrix_from: { stream: items, field: id }\n"
     root = make_project(
-        PROJECT,
-        {
-            "demo.yaml": source(
-                "request: { path: /x }\nprimary_key: id\ndeletes: { every: 7d }", extra_streams=extra
-            )
-        },
+        PROJECT, {"demo.yaml": source("request: { path: /x }\nprimary_key: id", extra_streams=extra)}
     )
-    result = run(root, lambda r: httpx.Response(200, json=[{"id": 1}]))
-    statuses = {u.stream: u.status for u in result.units}
-    assert statuses == {"items": "committed", "other": "failed"} and result.exit_code == 1
-    assert any("delete detection" in w for w in result.warnings)
+    result = run(root, lambda r: httpx.Response(200, json=[]), selection=["demo.other"])
+    assert result.units[0].status == "failed" and "no committed data yet" in (result.units[0].error or "")
 
 
 # ---------------------------------------------------------------- building blocks

@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 from due.errors import CommitConflict, LockHeld
 from due.http.clock import Clock
-from due.lake.store import LocalStore
+from due.lake.store import Store
 
 
 def _now(clock: Clock) -> datetime:
@@ -18,7 +18,7 @@ def _now(clock: Clock) -> datetime:
 
 @dataclass
 class LeaseLock:
-    store: LocalStore
+    store: Store
     path: str
     run_id: str
     ttl: timedelta

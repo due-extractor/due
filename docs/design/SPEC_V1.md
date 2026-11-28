@@ -294,6 +294,7 @@ streams:
 - `tsv`
 - `excel`, with `sheet` and `header_row`
 - `parquet`
+- `avro` (clarification C3; requires the `avro` extra)
 - `text`, with `line_regex`
 - `auto`, the default: decided from the Content-Type header and file extension
 

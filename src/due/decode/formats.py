@@ -46,6 +46,8 @@ def decode(fmt: str, body: Body, spec: m.Decode, records: str | None) -> Any:
         return _excel(body, spec)
     if fmt == "parquet":
         return _parquet(body)
+    if fmt == "avro":
+        return _avro(body)
     if fmt == "hook":  # handled by the source (needs the project root); never reaches here
         raise DecodeError("decode format 'hook' must be handled by the source")
     raise DecodeError(f"unsupported format {fmt!r}")
@@ -124,6 +126,20 @@ def _excel(body: Body, spec: m.Decode) -> Iterator[dict[str, Any]]:
             yield dict(zip(header, row, strict=False))
     finally:
         book.close()
+
+
+def _avro(body: Body) -> Iterator[dict[str, Any]]:
+    try:
+        import fastavro
+    except ImportError as exc:
+        raise MissingExtra("avro", "Avro decoding") from exc
+    source = body if isinstance(body, Path) else io.BytesIO(body)
+    handle = source.open("rb") if isinstance(source, Path) else source
+    try:
+        for record in fastavro.reader(handle):
+            yield dict(record)  # type: ignore[arg-type]
+    finally:
+        handle.close()
 
 
 def _parquet(body: Body) -> Iterator[dict[str, Any]]:

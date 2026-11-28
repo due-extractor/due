@@ -3,7 +3,7 @@
 
 **Declarative Universal Extractor.** Extract from any API and land it in your data lake, with no custom scripts. DUE handles REST, GraphQL, XML/SOAP, files and report APIs, plus auth, pagination, rate limits, retries, safe incremental loads and deduplication. Records land unchanged in local storage, S3, GCS or ADLS. It is EL only: transformation belongs downstream.
 
-> **Status: Phase 3 in progress. M1 (Foundation) is done; M2 (HTTP core) is next.** Design approved, spec v1 frozen (2026-11-27). The plan and SDLC roadmap are in [docs/DUE_PLAN.md](docs/DUE_PLAN.md).
+> **Status: Phase 3 in progress. M1–M4 are done (release 0.3 is feature-complete); M5 (integrity and PII) is next.** Design approved, spec v1 frozen (2026-11-27). The plan and SDLC roadmap are in [docs/DUE_PLAN.md](docs/DUE_PLAN.md).
 
 ## Design (Phase 2 approved · spec v1 frozen)
 - [High-level design](docs/design/HLD.md) · [Low-level design](docs/design/LLD.md) · [Spec v1 reference](docs/design/SPEC_V1.md)
@@ -11,7 +11,7 @@
 - [Sample connectors on real public APIs](connectors/)
 - [Design review log and reviewer checklist](docs/design/REVIEW_LOG.md)
 
-## What works today (milestone M1: Foundation)
+## What works today (M1–M4, release 0.3)
 - `due validate`: checks a project (every profile) or a single source file against spec v1: unknown keys with "did you mean", file and line, secrets syntax, templates, hooks, and stream references.
 - `due config show [source[.stream]]`: every effective setting and the layer it came from (defaults, project, profile, source, stream, env).
 - `due spec fields [path] [-m]`: every spec field tagged `*` mandatory, `* when …` conditional, or optional (with its default), plus type, rules and description. The same catalog generates the [field reference](docs/design/SPEC_V1_FIELDS.md) and `due spec schema` (JSON Schema for editor autocomplete).
@@ -38,7 +38,17 @@
 - **Explicit PII field actions** (hash, mask, drop).
 - **A `_due_*` metadata column on every record.**
 
-Not yet in 0.1: cloud storage, Parquet/CSV/Avro, delete detection, `matrix_from` (0.3); PII auto-detection, integrity checks, alerts (0.5).
+**Release 0.3 (M4) is feature-complete.**
+- **Cloud lakes:** `s3://`, `gs://` and `abfs://` through fsspec (install `due[s3]`, `due[gcs]` or `due[azure]`).
+- **Output formats:** NDJSON, CSV, Parquet and Avro, compressed with gzip, zstd or snappy.
+- **Delete detection:** `deletes: { mode: snapshot_diff, every: 7d }` lands tombstones (`_due_op: delete`) for keys that disappeared.
+- **Resume (G6):** a long extraction that dies continues from its last page checkpoint.
+- **`matrix_from`:** partitions fed from another stream's records.
+- **`due backfill src.stream --from … --to …`:** replaces those windows and never moves the watermark back.
+- **Housekeeping:** `due retry RUN_ID` re-runs only failed units with their original windows; `due state show|reset`; `due prune` applies `retention`.
+- **Crash suite:** tests kill a run at every commit step and check that no data is lost or duplicated and state never runs ahead (G1–G7).
+
+Not yet: PII auto-detection, integrity checks, alerts (0.5).
 
 ## Try it
 ```powershell
@@ -50,6 +60,9 @@ uv run due preview wikipedia.recent_changes -C connectors -n 10
 uv run due preview github.issues -C connectors --partition repo=pandas-dev/pandas
 uv run due run ecb usgs -C connectors          # lands in connectors/lake/ (git-ignored)
 uv run due run usgs -C connectors              # re-run: only the lookback overlap, unchanged records skipped
+uv run due backfill github.issues --from 2026-11-01 --to 2026-11-08 -C connectors
+uv run due state show usgs.earthquakes -C connectors
+uv run due prune --dry-run -C connectors
 ```
 
 ## Develop
@@ -63,7 +76,7 @@ uv run pytest -m live          # real public APIs (httpbin chaos tests); nightly
 CI runs the same gates on Windows, macOS and Linux with Python 3.12 and 3.14 ([ci.yml](.github/workflows/ci.yml)).
 
 ## Layout
-- `src/due/`: the package (`spec/` models, loader, merge, templating; `secrets/`; `cli/`)
+- `src/due/`: the package (`spec/`, `secrets/`, `http/`, `paginate/`, `sources/`, `decode/`, `lake/` storage and writers, `run/` planner, runner and prune, `cli/`)
 - `connectors/`: example project on real public APIs (also the validation fixture)
 - `tests/`: unit tests
 - `tools/`: repo tooling (the hard-coding lint)

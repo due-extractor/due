@@ -40,6 +40,7 @@ class Page:
     status: int
     records: list[dict[str, Any]]
     not_modified: bool = False
+    next_parts: RequestParts | None = None  # the following request (resume checkpoints)
 
 
 def _json_body(response: httpx.Response) -> Any:
@@ -83,8 +84,9 @@ class StreamExtractor:
         window: Window | None = None,
         parent: Mapping[str, Any] | None = None,
         state: Mapping[str, Any] | None = None,
+        resume: tuple[RequestParts, int] | None = None,
     ) -> AsyncGenerator[Page, None]:
-        """All pages for one (partition, window[, parent])."""
+        """All pages for one (partition, window[, parent]); `resume` continues a checkpointed attempt."""
         size = (
             self.stream.paginate.window_size
             if isinstance(self.stream.paginate, m.TimeWindowPaginator)
@@ -96,7 +98,7 @@ class StreamExtractor:
                 async for page in self._report(ctx, part):
                     yield page
             else:
-                async for page in self._paginate(ctx, part):
+                async for page in self._paginate(ctx, part, resume):
                     yield page
 
     async def pages_for_parents(
@@ -152,11 +154,16 @@ class StreamExtractor:
 
     # ------------------------------------------------------------ paging
 
-    async def _paginate(self, ctx: dict[str, Any], window: Window | None) -> AsyncGenerator[Page, None]:
+    async def _paginate(
+        self, ctx: dict[str, Any], window: Window | None, resume: tuple[RequestParts, int] | None = None
+    ) -> AsyncGenerator[Page, None]:
         paginator = build_paginator(self.stream.paginate, root=self.root, context=ctx)
-        parts: RequestParts | None = paginator.first(self._base(ctx, window))
         conditional = self.stream.request.conditional if self.stream.request else "none"
-        number = 0
+        parts: RequestParts | None
+        if resume is not None:  # G6: continue from a checkpointed request
+            parts, number = paginator.restore(resume[0]), resume[1]
+        else:
+            parts, number = paginator.first(self._base(ctx, window)), 0
         while parts is not None:
             number += 1
             self.client.limits.count_page()
@@ -167,8 +174,11 @@ class StreamExtractor:
                 return
             body, records = self._decode(fetched, ctx)
             self.client.limits.count_records(len(records))
-            yield Page(number, str(fetched.response.url), fetched.response.status_code, records)
-            parts = paginator.next(parts, PageInfo(fetched.response, body, len(records), number))
+            nxt = paginator.next(parts, PageInfo(fetched.response, body, len(records), number))
+            yield Page(
+                number, str(fetched.response.url), fetched.response.status_code, records, next_parts=nxt
+            )
+            parts = nxt
 
     async def _send(self, parts: RequestParts, conditional: str, download: bool) -> Fetched:
         if not download:

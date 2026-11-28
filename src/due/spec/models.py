@@ -378,7 +378,7 @@ class XmlOptions(Model):
 class Decode(Model):
     """Format options left as None use the decoder's documented behaviour for that format."""
 
-    format: Literal["auto", "json", "ndjson", "xml", "csv", "tsv", "excel", "parquet", "text", "hook"]
+    format: Literal["auto", "json", "ndjson", "xml", "csv", "tsv", "excel", "parquet", "avro", "text", "hook"]
     """Response format; auto = decided from Content-Type and file extension."""
     archive: Literal["zip", "gzip"] | None = None
     """Unpack an archive first (auto-detected when omitted)."""

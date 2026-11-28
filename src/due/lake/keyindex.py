@@ -14,14 +14,14 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Literal
 
-from due.lake.store import LocalStore
+from due.lake.store import Store
 
 Op = Literal["insert", "update", "skip"]
 
 
 @dataclass
 class KeyIndex:
-    store: LocalStore
+    store: Store
     path: str
     seq: int
     rows: list[dict[str, object]] = field(default_factory=list)
@@ -29,12 +29,10 @@ class KeyIndex:
     landed: dict[str, tuple[str, object]] = field(default_factory=dict)
 
     @classmethod
-    def load(cls, store: LocalStore, path: str, seq: int) -> KeyIndex:
-        rows: list[dict[str, object]] = []
-        file = store.path(path)
-        if file.exists():
-            with gzip.open(file, "rt", encoding="utf-8") as fh:
-                rows = [json.loads(line) for line in fh if line.strip()]
+    def load(cls, store: Store, path: str, seq: int) -> KeyIndex:
+        raw = store.read_bytes(path)
+        text = gzip.decompress(raw).decode("utf-8") if raw else ""
+        rows: list[dict[str, object]] = [json.loads(line) for line in text.splitlines() if line.strip()]
         index = cls(store, path, seq, rows)
         for row in rows:  # rows are appended in seq order, so later windows overwrite earlier ones
             if isinstance(row.get("s"), int) and int(row["s"]) < seq:  # type: ignore[call-overload]
@@ -55,13 +53,8 @@ class KeyIndex:
         """Replace this window's rows, drop rows older than `keep_from` (the overlap start)."""
         kept = [r for r in self.rows if r.get("s") != self.seq and _keep(r.get("c"), keep_from)]
         kept += [{"k": k, "h": h, "c": c, "s": self.seq} for k, (h, c) in self.landed.items()]
-        file = self.store.path(self.path)
-        file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = file.with_name(file.name + ".tmp")
-        with gzip.open(tmp, "wt", encoding="utf-8") as fh:
-            for row in kept:
-                fh.write(json.dumps(row, default=str, separators=(",", ":")) + "\n")
-        tmp.replace(file)
+        lines = "".join(json.dumps(row, default=str, separators=(",", ":")) + "\n" for row in kept)
+        self.store.write_bytes(self.path, gzip.compress(lines.encode("utf-8")))
 
     def __len__(self) -> int:
         return len(self._earlier)

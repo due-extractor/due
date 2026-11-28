@@ -1,17 +1,19 @@
-"""`due run` (release 0.1): extract selected streams into a local lake with the commit protocol.
+"""`due run`: extract selected streams into the lake with the commit protocol (ADR-002).
 
-Per stream: lease lock → crash recovery → plan units (partition × frozen window) → for each unit:
-extract pages → per record (key/cursor, window filter, PII, hash, dedup, key index) → staged part
-files → commit (ADR-002: staged manifest → move superseded attempt to trash (gap_first) → publish →
-pointer → committed manifest → key index → state LAST).
+Per stream: lease lock → recovery → plan units → for each unit: extract pages → per record
+(key/cursor, window filter, PII, hash, dedup, key index) → part files (uploaded to staging as they
+close, with resume checkpoints at page boundaries) → commit: staged manifest → superseded attempt
+to trash → publish → pointer → committed manifest → key index → state LAST.
 """
 
 from __future__ import annotations
 
-import gzip
+import hashlib
 import json
 import os
-from collections.abc import Mapping, Sequence
+import shutil
+import tempfile
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import aclosing
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -21,16 +23,18 @@ from typing import Any
 import httpx
 
 from due import __version__
+from due.decode import DecodeInput, decode_records
 from due.errors import ConfigError, DueError, Issue, LimitExceeded, LockHeld
 from due.http.client import HttpClient
 from due.http.clock import Clock
 from due.http.limits import LimitTracker
+from due.http.request import RequestParts
 from due.lake.keyindex import KeyIndex
 from due.lake.layout import StreamLayout, run_summary
 from due.lake.lock import LeaseLock
-from due.lake.store import LocalStore, lake_root
+from due.lake.store import Store, open_store
 from due.lake.ulid import new_ulid
-from due.lake.writer import PartWriter, _check_format
+from due.lake.writer import PartInfo, PartWriter, check_destination
 from due.run.planner import UnitPlan, plan_stream
 from due.run.records import (
     MISSING,
@@ -45,12 +49,35 @@ from due.run.records import (
     stream_pii,
 )
 from due.secrets import SecretResolver
-from due.sources import StreamExtractor
+from due.sources import Page, StreamExtractor
+from due.sources.window import Window
 from due.spec import models as m
 from due.spec.loader import EffectiveSource, LoadedProject, builtin_defaults
 from due.spec.params import param_defaults
 from due.spec.templating import TemplateEngine
 from due.units import parse_duration
+
+_EXIT_FAILED, _EXIT_LIMIT = 1, 3  # due: allow-literal — CLI exit-code contract (errors.ExitCode)
+_COUNTS = (
+    "fetched",
+    "written",
+    "inserted",
+    "updated",
+    "skipped_overlap",
+    "deduped",
+    "rejected",
+    "out_of_window",
+    "pages",
+)
+
+
+class FaultInjected(BaseException):
+    """Simulated crash for the G1–G7 test suite (only when DUE_TESTING=1)."""
+
+
+def fault(point: str) -> None:
+    if os.environ.get("DUE_TESTING") == "1" and point in os.environ.get("DUE_FAULTS", "").split(","):
+        raise FaultInjected(point)
 
 
 @dataclass
@@ -59,18 +86,23 @@ class UnitResult:
     stream: str
     partition: str | None
     window: str
-    status: str  # committed | up_to_date | skipped | failed | limit
+    status: str  # committed | up_to_date | planned | skipped | failed | limit
     attempt: str | None = None
     counts: dict[str, int] = field(default_factory=dict)
     superseded: str | None = None
     error: str | None = None
     watermark: Any = None
+    kind: str = ""
+    window_start: Any = None
+    window_end: Any = None
+    partition_values: dict[str, Any] = field(default_factory=dict)
+    resumed: bool = False
 
 
 @dataclass
 class RunResult:
     run_id: str
-    lake: Path
+    lake: str
     units: list[UnitResult] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -78,106 +110,162 @@ class RunResult:
     def exit_code(self) -> int:
         statuses = {u.status for u in self.units}
         if "limit" in statuses:
-            return 3  # due: allow-literal — ExitCode.LIMIT (avoid import cycle in summaries)
-        return 1 if "failed" in statuses else 0
+            return _EXIT_LIMIT
+        return _EXIT_FAILED if "failed" in statuses else 0
 
 
 # ---------------------------------------------------------------- helpers
 
 
-def _read_ndjson(path: Path) -> list[dict[str, Any]]:
-    opener = gzip.open if path.suffix == ".gz" else open
-    with opener(path, "rt", encoding="utf-8") as fh:
-        return [json.loads(line) for line in fh if line.strip()]
+def spec_hash(stream: m.Stream) -> str:
+    text = json.dumps(stream.model_dump(mode="json", by_alias=True), sort_keys=True, default=str)
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def committed_files(store: LocalStore, layout: StreamLayout) -> list[Path]:
-    """Data files of the newest committed window per partition (the parent input for children)."""
-    current_root = store.path(f"{layout.meta}/current")
-    files: list[Path] = []
-    if not current_root.is_dir():
-        return files
-    for part_dir in sorted(current_root.iterdir()):
-        pointers = [
-            store.read_json(f"{layout.meta}/current/{part_dir.name}/{p.name}")[0] for p in part_dir.iterdir()
+def read_records(store: Store, paths: Sequence[str]) -> list[dict[str, Any]]:
+    """Read DUE part files (any format) back from the lake."""
+    out: list[dict[str, Any]] = []
+    for rel in paths:
+        data = store.read_bytes(rel)
+        if data is not None:
+            out += list(decode_records(DecodeInput(data, None, rel), m.Decode(format="auto"), None, "value"))
+    return out
+
+
+def committed_files(store: Store, layout: StreamLayout) -> list[str]:
+    """Part files of the newest committed window per partition (input for children / matrix_from)."""
+    files: list[str] = []
+    for part in store.list_dir(f"{layout.meta}/current"):
+        names = store.list_dir(f"{layout.meta}/current/{part}")
+        pointers = [store.read_json(f"{layout.meta}/current/{part}/{n}")[0] for n in names]
+        live = [
+            p
+            for p in pointers
+            if isinstance(p, dict) and not str(p.get("window", "")).startswith("snapshot@")
         ]
-        pointers = [p for p in pointers if isinstance(p, dict)]
-        if pointers:
-            newest = max(pointers, key=lambda p: str(p.get("committed_at")))
-            files += sorted(store.path(str(newest["path"])).glob("part-*"))
+        if live:
+            newest = max(live, key=lambda p: str(p.get("committed_at")))
+            files += [
+                f for f in store.list_files(str(newest["path"])) if f.rsplit("/", 1)[-1].startswith("part-")
+            ]
     return files
 
 
 def _order(names: Sequence[str], streams: Mapping[str, m.Stream]) -> list[str]:
-    """Parents before children (within one source)."""
+    """Parents and matrix_from feeders before the streams that read them (within one source)."""
     out: list[str] = []
+
+    def deps(name: str) -> list[str]:
+        s = streams[name]
+        found = [s.parent.stream if s.parent else None, s.matrix_from.stream if s.matrix_from else None]
+        return [d for d in found if d and d in names]
 
     def visit(name: str, trail: tuple[str, ...] = ()) -> None:
         if name in out or name in trail:
             return
-        parent = streams[name].parent
-        if parent is not None and parent.stream in streams:
-            visit(parent.stream, (*trail, name))
+        for dep in deps(name):
+            visit(dep, (*trail, name))
         out.append(name)
 
     for name in names:
         visit(name)
-    return [
-        n
-        for n in out
-        if n in names
-        or any(
-            streams[c].parent and streams[c].parent.stream == n  # type: ignore[union-attr]
-            for c in names
-        )
-    ]
+    return out
+
+
+def _parts_json(parts: RequestParts | None) -> dict[str, Any] | None:
+    if parts is None:
+        return None
+    data = asdict(parts)
+    if isinstance(data.get("content"), bytes):
+        data["content"] = data["content"].decode("utf-8", "replace")
+    return data
+
+
+def _parts_from(data: Mapping[str, Any]) -> RequestParts:
+    return RequestParts(**{k: v for k, v in data.items() if k in RequestParts.__dataclass_fields__})
 
 
 # ---------------------------------------------------------------- recovery
 
 
-def recover(store: LocalStore, layout: StreamLayout) -> list[str]:
-    """Under the lock: drop orphaned staging, and roll state forward when a crash happened after the
-    pointer was written but before state (ADR-002 step 6)."""
+def recover(store: Store, layout: StreamLayout) -> tuple[list[str], dict[str, dict[str, Any]]]:
+    """Under the lock: keep resumable staged attempts (G6), drop other orphans, and roll state forward
+    when a crash happened after the pointer was written but before state (ADR-002)."""
     notes: list[str] = []
+    resumable: dict[str, dict[str, Any]] = {}
     for attempt in store.list_dir(f"{layout.meta}/staging"):
         manifest, _ = store.read_json(layout.manifest(attempt))
-        if not isinstance(manifest, dict) or manifest.get("status") != "committed":
+        if not isinstance(manifest, dict) or not isinstance(manifest.get("window"), dict):
             store.delete(layout.manifest(attempt))
+            store.remove_tree(layout.staging(attempt))
+            notes.append(f"removed unfinished attempt {attempt}")
+            continue
+        if manifest.get("status") == "committed":  # crashed after commit, before cleanup
+            store.remove_tree(layout.staging(attempt))
+            continue
+        if manifest.get("checkpoint") and not manifest.get("committing"):
+            resumable[attempt] = manifest  # G6: continue later from the checkpoint
+            continue
+        pointer_path = layout.pointer(manifest.get("partition"), manifest["window"]["id"])
+        pointer, _ = store.read_json(pointer_path)
+        if isinstance(pointer, dict) and pointer.get("attempt") == attempt:
+            # crashed after the pointer flip: the commit happened; finish its bookkeeping
+            manifest.update(status="committed", committed_at=pointer.get("committed_at"), committing=False)
+            store.write_json(layout.manifest(attempt), manifest)
+            notes.append(f"completed commit of attempt {attempt}")
+        else:
+            # crashed before the pointer flip: undo publish, restore a superseded attempt from trash (G1)
+            store.remove_tree(str(manifest.get("path", "")))
+            if manifest.get("rejected_path"):
+                store.remove_tree(str(manifest["rejected_path"]))
+            if isinstance(pointer, dict):
+                old = str(pointer["attempt"])
+                if not store.list_files(str(pointer["path"])) and store.list_files(
+                    f"{layout.trash(old)}/data"
+                ):
+                    store.move_tree(f"{layout.trash(old)}/data", str(pointer["path"]))
+                    notes.append(f"restored attempt {old} from trash")
+            store.delete(layout.manifest(attempt))
+            notes.append(f"removed unfinished attempt {attempt} (rolled back)")
         store.remove_tree(layout.staging(attempt))
-        notes.append(f"removed unfinished attempt {attempt}")
-    current = store.path(f"{layout.meta}/current")
-    if not current.is_dir():
-        return notes
-    for part_dir in current.iterdir():
-        part = None if part_dir.name == "_default" else part_dir.name
-        state, version = store.read_json(layout.state(part))
+    for part in store.list_dir(f"{layout.meta}/current"):
+        slug = None if part == "_default" else part
+        state, version = store.read_json(layout.state(slug))
         state = state or {}
         changed = False
-        for pfile in part_dir.iterdir():
-            pointer, _ = store.read_json(f"{layout.meta}/current/{part_dir.name}/{pfile.name}")
+        for name in store.list_dir(f"{layout.meta}/current/{part}"):
+            pointer, _ = store.read_json(f"{layout.meta}/current/{part}/{name}")
             if not isinstance(pointer, dict):
                 continue
             win = pointer["window"]
-            known = state.get("windows", {}).get(win, {})
-            if known.get("attempt") != pointer["attempt"]:
-                manifest, _ = store.read_json(layout.manifest(pointer["attempt"]))
-                if isinstance(manifest, dict) and manifest.get("status") == "committed":
-                    _advance(
-                        state,
-                        win,
-                        int(manifest["window"]["seq"]),
-                        pointer["attempt"],
-                        manifest.get("watermark", {}).get("after"),
-                    )
-                    changed = True
-                    notes.append(f"rolled state forward to attempt {pointer['attempt']} (window {win})")
+            if state.get("windows", {}).get(win, {}).get("attempt") == pointer["attempt"]:
+                continue
+            manifest, _ = store.read_json(layout.manifest(pointer["attempt"]))
+            if isinstance(manifest, dict) and manifest.get("status") == "committed":
+                after = manifest.get("watermark", {}).get("after")
+                advance(
+                    state,
+                    win,
+                    int(manifest["window"]["seq"]),
+                    pointer["attempt"],
+                    after,
+                    manifest.get("snapshot_at"),
+                )
+                changed = True
+                notes.append(f"rolled state forward to attempt {pointer['attempt']} (window {win})")
         if changed:
-            store.put_if_match(layout.state(part), state, version)
-    return notes
+            store.put_if_match(layout.state(slug), state, version)
+    return notes, resumable
 
 
-def _advance(state: dict[str, Any], window_id: str, seq: int, attempt: str, watermark: Any) -> None:
+def advance(
+    state: dict[str, Any],
+    window_id: str,
+    seq: int,
+    attempt: str,
+    watermark: Any,
+    snapshot_at: str | None = None,
+) -> None:
     windows = state.setdefault("windows", {})
     windows[window_id] = {"seq": seq, "attempt": attempt}
     keep = int(builtin_defaults()["internal"]["lake"]["state_windows_kept"])
@@ -191,6 +279,8 @@ def _advance(state: dict[str, Any], window_id: str, seq: int, attempt: str, wate
             state["watermark"] = watermark if current is None or watermark > current else current
         except TypeError:
             state["watermark"] = watermark
+    if snapshot_at is not None:
+        state["last_snapshot"] = {"seq": seq, "at": snapshot_at}
     state["updated_at"] = datetime.now(UTC).isoformat()
     state["format"] = 1
 
@@ -198,11 +288,21 @@ def _advance(state: dict[str, Any], window_id: str, seq: int, attempt: str, wate
 # ---------------------------------------------------------------- unit execution
 
 
+@dataclass
+class _Work:
+    """Mutable bookkeeping of one attempt."""
+
+    counts: dict[str, int]
+    seen: dict[str, list[Any]]
+    max_cursor: Any = None
+    fields: dict[str, set[str]] = field(default_factory=dict)
+
+
 class UnitRunner:
     def __init__(
         self,
         *,
-        store: LocalStore,
+        store: Store,
         layout: StreamLayout,
         stream: m.Stream,
         client: HttpClient,
@@ -214,18 +314,102 @@ class UnitRunner:
     ) -> None:
         self.store, self.layout, self.stream, self.client = store, layout, stream, client
         self.project, self.run_id, self.pii, self.lock, self.clock = project, run_id, pii, lock, clock
+        self.hash_chars = int(builtin_defaults()["internal"]["lake"]["key_hash_chars"])
+        self.spec_hash = spec_hash(stream)
+
+    def resumable(self) -> bool:
+        s = self.stream
+        return (
+            s.type in ("rest", "graphql", "soap", "file")
+            and s.parent is None
+            and not isinstance(s.paginate, m.TimeWindowPaginator)
+        )
+
+    def _result(self, unit: UnitPlan, status: str = "failed") -> UnitResult:
+        return UnitResult(
+            unit.source,
+            unit.stream,
+            unit.partition,
+            unit.window_id,
+            status,
+            kind=unit.kind,
+            window_start=normalise(unit.window.start),
+            window_end=normalise(unit.window.end),
+            partition_values=unit.partition_values,
+        )
 
     async def run(self, unit: UnitPlan, parents: list[dict[str, Any]] | None) -> UnitResult:
-        result = UnitResult(unit.source, unit.stream, unit.partition, unit.window_id, "failed")
+        result = self._result(unit)
         self.client.limits = LimitTracker(self.stream.limits, self.clock)  # per unit, stream-level limits
-        attempt = new_ulid(self.clock.wall())
-        result.attempt = attempt
-        staging = self.store.path(self.layout.staging(attempt))
-        dest = self.stream.destination
-        writer = PartWriter(staging / "data", dest)
-        rejected: PartWriter | None = None
-        incremental = self.stream.incremental is not None
-        index = KeyIndex.load(self.store, self.layout.keys(unit.partition), unit.seq) if incremental else None
+        resume = unit.resume if self.resumable() else None
+        attempt = str(resume["attempt_id"]) if resume else new_ulid(self.clock.wall())
+        result.attempt, result.resumed = attempt, resume is not None
+        local = Path(tempfile.mkdtemp(prefix=f"due-{attempt}-"))
+        try:
+            if unit.kind == "snapshot":
+                return await self._snapshot(unit, attempt, local, result)
+            return await self._extract(unit, attempt, local, result, parents, resume)
+        finally:
+            shutil.rmtree(local, ignore_errors=True)
+
+    def _uploader(self, attempt: str, kind: str) -> Callable[[PartInfo, Path], None]:
+        prefix = f"{self.layout.staging(attempt)}/{kind}"
+        return lambda info, path: self.store.upload(path, f"{prefix}/{info.name}")
+
+    # -- regular windows --------------------------------------------------
+
+    async def _extract(
+        self,
+        unit: UnitPlan,
+        attempt: str,
+        local: Path,
+        result: UnitResult,
+        parents: list[dict[str, Any]] | None,
+        resume: dict[str, Any] | None,
+    ) -> UnitResult:
+        L, stream = self.layout, self.stream
+        dest = stream.destination
+        cp: dict[str, Any] = (resume or {}).get("checkpoint") or {}
+        writer = PartWriter(
+            local / "data",
+            dest,
+            on_part=self._uploader(attempt, "data"),
+            parts=[PartInfo(**p) for p in cp.get("parts", [])],
+        )
+        rejected = PartWriter(
+            local / "rejected",
+            dest,
+            on_part=self._uploader(attempt, "rejected"),
+            parts=[PartInfo(**p) for p in cp.get("rejected_parts", [])],
+        )
+        inc = stream.incremental
+        index = KeyIndex.load(self.store, L.keys(unit.partition), unit.seq) if inc else None
+        cursor_kind = "int" if inc and inc.cursor_type == "int" else "iso8601"
+        work = _Work(
+            counts={**dict.fromkeys(_COUNTS, 0), **cp.get("counts", {})},
+            seen=self._load_seen(attempt) if resume else {},
+            max_cursor=parse_cursor(cp["max_cursor"], cursor_kind)
+            if cp.get("max_cursor") is not None
+            else None,
+        )
+        manifest = resume if resume is not None else self._manifest(unit, attempt)
+        if resume is None:
+            self.store.put_if_absent(L.manifest(attempt), manifest)
+            self._mark(attempt)
+        window = unit.window if inc is not None else None
+        extractor = StreamExtractor(
+            unit.stream,
+            stream,
+            self.client,
+            vars=self.project.project.vars,
+            root=self.project.root,
+            workdir=local,
+        )
+        start = (_parts_from(cp["next"]), int(cp["number"])) if cp.get("next") else None
+        if parents is not None:
+            pages = extractor.pages_for_parents(parents, partition=unit.partition_values, window=window)
+        else:
+            pages = extractor.pages(partition=unit.partition_values, window=window, resume=start)
         ctx = RecordContext(
             unit.source,
             unit.stream,
@@ -235,115 +419,189 @@ class UnitRunner:
             attempt,
             dest.metadata_prefix,
         )
-        counts = dict.fromkeys(
-            (
-                "fetched",
-                "written",
-                "inserted",
-                "updated",
-                "skipped_overlap",
-                "deduped",
-                "rejected",
-                "out_of_window",
-                "pages",
-            ),
-            0,
+        extracted_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+        checkpointed = len(writer.parts)
+        async with aclosing(pages) as stream_pages:
+            async for page in stream_pages:
+                work.counts["pages"] += 1
+                self.lock.renew()
+                for raw in page.records:
+                    self._record(raw, work, writer, rejected, index, window, ctx, extracted_at)
+                if page.next_parts is not None and len(writer.parts) > checkpointed and self.resumable():
+                    writer.close()  # flush so everything written so far is safely in staging
+                    rejected.close()
+                    checkpointed = len(writer.parts)
+                    self._checkpoint(manifest, attempt, writer, rejected, work, page)
+        parts, rejected_parts = writer.close(), rejected.close()
+        if index is not None:
+            for key, (short, cur) in work.seen.items():
+                index.remember(key, short, cur)
+        watermark = self._new_watermark(unit, work.max_cursor)
+        manifest["fields"] = [{"path": k, "types": sorted(v)} for k, v in sorted(work.fields.items())]
+        result.superseded = self._commit(
+            unit, attempt, manifest, parts, rejected_parts, work.counts, watermark, index
         )
-        seen: dict[str, str] = {}
-        max_cursor: Any = None
-        window = unit.window if incremental else None
+        result.status, result.counts, result.watermark = "committed", work.counts, watermark
+        return result
+
+    def _record(
+        self,
+        raw: dict[str, Any],
+        work: _Work,
+        writer: PartWriter,
+        rejected: PartWriter,
+        index: KeyIndex | None,
+        window: Window | None,
+        ctx: RecordContext,
+        extracted_at: str,
+    ) -> None:
+        stream, counts, p = self.stream, work.counts, ctx.prefix
+        counts["fetched"] += 1
+        key = record_key(raw, stream.primary_key)
+        cursor: Any = None
+        reason = "missing primary key" if key is MISSING else None
+        if reason is None and stream.incremental is not None:
+            inc = stream.incremental
+            try:
+                cursor = parse_cursor(get_path(raw, inc.cursor_field), inc.cursor_type)
+            except (ValueError, TypeError) as exc:
+                reason = f"cursor '{inc.cursor_field}': {exc}"
+        if reason is not None:
+            rejected.write({**self.pii.apply(dict(raw)), f"{p}reject_reason": reason})
+            counts["rejected"] += 1
+            return
+        if window is not None and not in_window(cursor, window):
+            counts["out_of_window"] += 1
+            return
+        record = self.pii.apply(dict(raw))
+        digest = canonical_hash(record)
+        short = digest[: self.hash_chars]
+        dedup_key = key if key is not None else digest
+        previous = work.seen.get(dedup_key)
+        if previous is not None and previous[0] == short:
+            counts["deduped"] += 1
+            return
+        op = "update" if previous else (index.classify(dedup_key, short) if index else "insert")
+        if op == "skip":
+            counts["skipped_overlap"] += 1
+            return
+        work.seen[dedup_key] = [short, normalise(cursor)]
+        if cursor is not None and (work.max_cursor is None or cursor > work.max_cursor):
+            work.max_cursor = cursor
+        for k, v in record.items():
+            work.fields.setdefault(k, set()).add(type(v).__name__ if v is not None else "null")
+        ctx.stamp(record, cursor, extracted_at)
+        record[f"{p}op"] = op
+        record[f"{p}hash"] = digest
+        writer.write(record)
+        counts["written"] += 1
+        counts["inserted" if op == "insert" else "updated"] += 1
+
+    def _mark(self, attempt: str) -> None:
+        """A staging marker that survives publishing, so recovery always finds the attempt."""
+        self.store.write_json(f"{self.layout.staging(attempt)}/_attempt.json", {"attempt": attempt})
+
+    def _load_seen(self, attempt: str) -> dict[str, list[Any]]:
+        data = self.store.read_bytes(f"{self.layout.staging(attempt)}/seen.json")
+        return dict(json.loads(data)) if data else {}
+
+    def _checkpoint(
+        self,
+        manifest: dict[str, Any],
+        attempt: str,
+        writer: PartWriter,
+        rejected: PartWriter,
+        work: _Work,
+        page: Page,
+    ) -> None:
+        staged = self.layout.staging(attempt)
+        self.store.write_bytes(f"{staged}/seen.json", json.dumps(work.seen, default=str).encode("utf-8"))
+        manifest["checkpoint"] = {
+            "next": _parts_json(page.next_parts),
+            "number": page.number,
+            "counts": dict(work.counts),
+            "parts": [asdict(pi) for pi in writer.parts],
+            "rejected_parts": [asdict(pi) for pi in rejected.parts],
+            "max_cursor": normalise(work.max_cursor),
+            "at": datetime.now(UTC).isoformat(),
+        }
+        self.store.write_json(self.layout.manifest(attempt), manifest)
+        fault("after_checkpoint")
+
+    def _new_watermark(self, unit: UnitPlan, max_cursor: Any) -> Any:
+        inc = self.stream.incremental
+        if inc is None:
+            return None
+        if inc.cursor_type == "int":
+            return normalise(max_cursor) if max_cursor is not None else unit.state.get("watermark")
+        return normalise(unit.window.end)
+
+    # -- delete detection ---------------------------------------------------
+
+    async def _snapshot(self, unit: UnitPlan, attempt: str, local: Path, result: UnitResult) -> UnitResult:
+        """Full key scan (LLD §4.5): lands only tombstones for keys gone since the last snapshot."""
+        L, stream = self.layout, self.stream
+        dest = stream.destination
+        writer = PartWriter(local / "data", dest, on_part=self._uploader(attempt, "data"))
+        manifest = self._manifest(unit, attempt)
+        self.store.put_if_absent(L.manifest(attempt), manifest)
+        self._mark(attempt)
         extractor = StreamExtractor(
             unit.stream,
-            self.stream,
+            stream,
             self.client,
             vars=self.project.project.vars,
             root=self.project.root,
-            workdir=staging,
+            workdir=local,
         )
-        pages = (
-            extractor.pages_for_parents(parents, partition=unit.partition_values, window=window)
-            if parents is not None
-            else extractor.pages(partition=unit.partition_values, window=window)
-        )
-        extracted_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
-        p = dest.metadata_prefix
-        async with aclosing(pages) as stream_pages:
+        current: set[str] = set()
+        counts = dict.fromkeys(("fetched", "written", "deleted", "pages"), 0)
+        async with aclosing(extractor.pages(partition=unit.partition_values)) as stream_pages:
             async for page in stream_pages:
                 counts["pages"] += 1
                 self.lock.renew()
                 for raw in page.records:
                     counts["fetched"] += 1
-                    key = record_key(raw, self.stream.primary_key)
-                    cursor: Any = None
-                    reason = "missing primary key" if key is MISSING else None
-                    if reason is None and incremental:
-                        inc = self.stream.incremental
-                        assert inc is not None
-                        try:
-                            cursor = parse_cursor(get_path(raw, inc.cursor_field), inc.cursor_type)
-                        except (ValueError, TypeError) as exc:
-                            reason = f"cursor '{inc.cursor_field}': {exc}"
-                    if reason is not None:
-                        rejected = rejected or PartWriter(staging / "rejected", dest)
-                        rejected.write({**self.pii.apply(dict(raw)), f"{p}reject_reason": reason})
-                        counts["rejected"] += 1
-                        continue
-                    if incremental and not in_window(cursor, window):
-                        counts["out_of_window"] += 1
-                        continue
-                    record = self.pii.apply(dict(raw))
-                    digest = canonical_hash(record)
-                    dedup_key = key if key is not None else digest
-                    previous = seen.get(dedup_key)
-                    if previous == digest:
-                        counts["deduped"] += 1
-                        continue
-                    op = (
-                        "update"
-                        if previous
-                        else (index.classify(dedup_key, digest[: _hash_chars()]) if index else "insert")
-                    )
-                    if op == "skip":
-                        counts["skipped_overlap"] += 1
-                        continue
-                    seen[dedup_key] = digest
-                    if index is not None:
-                        index.remember(dedup_key, digest[: _hash_chars()], normalise(cursor))
-                    if cursor is not None and (max_cursor is None or cursor > max_cursor):
-                        max_cursor = cursor
-                    ctx.stamp(record, cursor, extracted_at)
-                    record[f"{p}op"] = op
-                    record[f"{p}hash"] = digest
-                    writer.write(record)
-                    counts["written"] += 1
-                    counts["inserted" if op == "insert" else "updated"] += 1
+                    key = record_key(raw, stream.primary_key)
+                    if isinstance(key, str):
+                        current.add(key)
+        keys_path = f"{L.meta}/keys/{L.part_key(unit.partition)}/snapshot.json"
+        previous_raw = self.store.read_bytes(keys_path)
+        previous: set[str] = set(json.loads(previous_raw)) if previous_raw else set()
+        ctx = RecordContext(
+            unit.source,
+            unit.stream,
+            unit.partition,
+            unit.window_id,
+            self.run_id,
+            attempt,
+            dest.metadata_prefix,
+        )
+        at = str(normalise(unit.window.end))
+        pk = stream.primary_key or []
+        for key in sorted(previous - current):
+            value = json.loads(key)
+            tomb: dict[str, Any] = dict(zip(pk, value, strict=False)) if len(pk) > 1 else {pk[0]: value}
+            ctx.stamp(tomb, unit.window.end, at)
+            tomb[f"{dest.metadata_prefix}op"] = "delete"
+            tomb[f"{dest.metadata_prefix}hash"] = None
+            writer.write(tomb)
+            counts["deleted"] += 1
+            counts["written"] += 1
         parts = writer.close()
-        rejected_parts = rejected.close() if rejected else []
-        watermark = self._new_watermark(unit, max_cursor)
-        result.superseded = self._commit(unit, attempt, parts, rejected_parts, counts, watermark, index)
-        result.status, result.counts, result.watermark = "committed", counts, watermark
+        manifest.update(snapshot_at=at, snapshot_keys=len(current))
+
+        def save_keys() -> None:
+            self.store.write_bytes(keys_path, json.dumps(sorted(current)).encode("utf-8"))
+
+        result.superseded = self._commit(unit, attempt, manifest, parts, [], counts, None, None, save_keys)
+        result.status, result.counts = "committed", counts
         return result
 
-    def _new_watermark(self, unit: UnitPlan, max_cursor: Any) -> Any:
-        if self.stream.incremental is None:
-            return None
-        if self.stream.incremental.cursor_type == "int":
-            return normalise(max_cursor) if max_cursor is not None else unit.state.get("watermark")
-        return normalise(unit.window.end)
+    # -- commit -----------------------------------------------------------
 
-    def _commit(
-        self,
-        unit: UnitPlan,
-        attempt: str,
-        parts: list[Any],
-        rejected: list[Any],
-        counts: dict[str, int],
-        watermark: Any,
-        index: KeyIndex | None,
-    ) -> str | None:
-        L, s = self.layout, self.store
-        data_dir = L.data_dir(unit.dt, unit.partition, unit.window_id, attempt)
-        manifest: dict[str, Any] = {
+    def _manifest(self, unit: UnitPlan, attempt: str) -> dict[str, Any]:
+        return {
             "format": 1,
             "attempt_id": attempt,
             "run_id": self.run_id,
@@ -358,67 +616,86 @@ class UnitRunner:
                 "kind": unit.kind,
                 "seq": unit.seq,
             },
+            "spec_hash": self.spec_hash,
             "due_version": __version__,
-            "path": data_dir,
-            "files": [asdict(pi) for pi in parts],
-            "rejected_files": [asdict(pi) for pi in rejected],
-            "counts": counts,
-            "watermark": {"before": unit.state.get("watermark"), "after": watermark},
+            "checkpoint": None,
+            "path": self.layout.data_dir(unit.dt, unit.partition, unit.window_id, attempt),
+            "rejected_path": self.layout.rejected_dir(unit.dt, unit.partition, attempt),
             "supersedes": None,
             "superseded_by": None,
             "committed_at": None,
         }
-        s.put_if_absent(L.manifest(attempt), manifest)
+
+    def _commit(
+        self,
+        unit: UnitPlan,
+        attempt: str,
+        manifest: dict[str, Any],
+        parts: list[PartInfo],
+        rejected: list[PartInfo],
+        counts: dict[str, int],
+        watermark: Any,
+        index: KeyIndex | None,
+        before_state: Callable[[], None] | None = None,
+    ) -> str | None:
+        L, s = self.layout, self.store
+        data_dir = L.data_dir(unit.dt, unit.partition, unit.window_id, attempt)
+        manifest.update(
+            files=[asdict(pi) for pi in parts],
+            rejected_files=[asdict(pi) for pi in rejected],
+            counts=counts,
+            watermark={"before": unit.state.get("watermark"), "after": watermark},
+            path=data_dir,
+            coercions=sorted({c for pi in parts for c in pi.coercions}),
+        )
+        manifest.update(checkpoint=None, committing=True)  # a committing attempt is never resumed
+        s.write_json(L.manifest(attempt), manifest)
+        fault("after_manifest_staged")
         pointer_path = L.pointer(unit.partition, unit.window_id)
         old_pointer, pointer_version = s.read_json(pointer_path)
         old = old_pointer["attempt"] if isinstance(old_pointer, dict) else None
-        if (
-            old
-            and self.stream.destination.supersede_order == "gap_first"
-            and s.exists(str(old_pointer["path"]))
-        ):
-            s.move(str(old_pointer["path"]), f"{L.trash(old)}/data")
-        if parts:
-            s.move(f"{L.staging(attempt)}/data", data_dir)
+        order = self.stream.destination.supersede_order
+        if old and order == "gap_first":
+            s.move_tree(str(old_pointer["path"]), f"{L.trash(old)}/data")
+        fault("after_trash")
+        s.move_tree(f"{L.staging(attempt)}/data", data_dir)
         if rejected:
-            s.move(f"{L.staging(attempt)}/rejected", L.rejected_dir(unit.dt, unit.partition, attempt))
-        if (
-            old
-            and self.stream.destination.supersede_order == "dup_first"
-            and s.exists(str(old_pointer["path"]))
-        ):
-            s.move(str(old_pointer["path"]), f"{L.trash(old)}/data")
+            s.move_tree(f"{L.staging(attempt)}/rejected", L.rejected_dir(unit.dt, unit.partition, attempt))
+        if old and order == "dup_first":
+            s.move_tree(str(old_pointer["path"]), f"{L.trash(old)}/data")
+        fault("after_publish")
         now = datetime.now(UTC).isoformat()
-        s.put_if_match(
-            pointer_path,
-            {
-                "format": 1,
-                "window": unit.window_id,
-                "attempt": attempt,
-                "committed_at": now,
-                "path": data_dir,
-            },
-            pointer_version,
+        pointer = {
+            "format": 1,
+            "window": unit.window_id,
+            "attempt": attempt,
+            "committed_at": now,
+            "path": data_dir,
+        }
+        s.put_if_match(pointer_path, pointer, pointer_version)
+        fault("after_pointer")
+        manifest.update(
+            status="committed", committed_at=now, supersedes=old, checkpoint=None, committing=False
         )
-        manifest.update(status="committed", committed_at=now, supersedes=old)
         s.write_json(L.manifest(attempt), manifest)
         if old:
             prev, _ = s.read_json(L.manifest(old))
             if isinstance(prev, dict):
                 prev.update(status="superseded", superseded_by=attempt)
                 s.write_json(L.manifest(old), prev)
+        fault("after_manifest_committed")
+        if before_state is not None:
+            before_state()
         if index is not None:
             index.save(keep_from=normalise(unit.window.start))
+        fault("after_keyindex")
         state, version = s.read_json(L.state(unit.partition))
         state = state or {}
-        _advance(state, unit.window_id, unit.seq, attempt, watermark)
+        advance(state, unit.window_id, unit.seq, attempt, watermark, manifest.get("snapshot_at"))
         s.put_if_match(L.state(unit.partition), state, version)  # LAST: state never ahead of data (G3)
+        fault("after_state")
         s.remove_tree(L.staging(attempt))
         return old
-
-
-def _hash_chars() -> int:
-    return int(builtin_defaults()["internal"]["lake"]["key_hash_chars"])
 
 
 # ---------------------------------------------------------------- orchestration
@@ -426,8 +703,7 @@ def _hash_chars() -> int:
 
 def _select(project: LoadedProject, selection: Sequence[str] | None) -> dict[str, list[str]]:
     chosen: dict[str, list[str]] = {}
-    targets = selection or list(project.sources)
-    for item in targets:
+    for item in selection or list(project.sources):
         src_name, _, stream_name = item.partition(".")
         src = project.sources.get(src_name)
         if src is None:
@@ -442,6 +718,39 @@ def _select(project: LoadedProject, selection: Sequence[str] | None) -> dict[str
     return chosen
 
 
+def project_store(project: LoadedProject) -> Store:
+    dest = project.project.destination
+    return open_store(dest.url, project.root, dest.storage_options)
+
+
+RetryPlan = dict[tuple[str, str], list[tuple[dict[str, Any], Window]]]
+
+
+def _bound(value: Any) -> Any:
+    return parse_cursor(value, "iso8601") if isinstance(value, str) else value
+
+
+def retry_plan(store: Store, run_id: str) -> RetryPlan:
+    """Failed/limit units of a previous run, with their frozen windows (`due retry`)."""
+    summary, _ = store.read_json(run_summary(run_id))
+    if not isinstance(summary, dict):
+        raise ConfigError([Issue(f"no run summary for run '{run_id}' in {store.describe()}")])
+    plan: RetryPlan = {}
+    for u in summary.get("units", []):
+        if u.get("status") not in ("failed", "limit") or u.get("window") in (None, "-"):
+            continue
+        win = Window(
+            _bound(u.get("window_start")),
+            _bound(u.get("window_end")),
+            u.get("kind") or "explicit",
+            fixed_id=u["window"],
+        )
+        plan.setdefault((u["source"], u["stream"]), []).append((dict(u.get("partition_values") or {}), win))
+    if not plan:
+        raise ConfigError([Issue(f"run '{run_id}' has no failed units to retry")])
+    return plan
+
+
 async def run_project(
     project: LoadedProject,
     selection: Sequence[str] | None = None,
@@ -451,13 +760,17 @@ async def run_project(
     clock: Clock | None = None,
     now: datetime | None = None,
     dry_run: bool = False,
+    windows: Mapping[tuple[str, str], list[Window]] | None = None,
+    retry_of: str | None = None,
 ) -> RunResult:
     clock = clock or Clock()
     run_id = new_ulid(clock.wall())
+    store = project_store(project)
+    retry = retry_plan(store, retry_of) if retry_of else None
+    if retry is not None:
+        selection = [f"{s}.{n}" for (s, n) in retry]
     chosen = _select(project, selection)
-    root = lake_root(project.project.destination.url, project.root)
-    result = RunResult(run_id, root)
-    store = LocalStore(root)
+    result = RunResult(run_id, store.describe())
     resolver = SecretResolver(
         env=os.environ if env is None else env,
         dotenv=project.root / ".env",
@@ -471,14 +784,12 @@ async def run_project(
             "PII auto-detection arrives in release 0.5; only explicitly listed pii.fields "
             "are protected in this run"
         )
-    lock_cfg = project.project.run.lock
-    poll = parse_duration(builtin_defaults()["internal"]["lake"]["lock_poll_interval"])
+    ctx = _RunContext(project, store, result, run_id, now, engine, salt, clock, dry_run, windows, retry)
     for src_name, names in chosen.items():
         src: EffectiveSource = project.sources[src_name]
         streams = {n: s.spec for n, s in src.streams.items()}
         for name in names:  # validate destinations up front: fail before any request
-            _check_format(streams[name].destination)
-            lake_root(streams[name].destination.url, project.root)
+            check_destination(streams[name].destination)
         async with HttpClient(
             src.spec,
             resolver=resolver,
@@ -489,70 +800,7 @@ async def run_project(
             clock=clock,
         ) as client:
             for name in _order(names, streams):
-                stream = streams[name]
-                layout = StreamLayout(src_name, name)
-                if stream.deletes is not None:
-                    result.warnings.append(
-                        f"{src_name}.{name}: delete detection arrives in 0.3 (not applied)"
-                    )
-                if stream.matrix_from is not None:
-                    result.units.append(
-                        UnitResult(
-                            src_name, name, None, "-", "failed", error="matrix_from arrives in release 0.3"
-                        )
-                    )
-                    continue
-                lock = LeaseLock(store, layout.lock, run_id, lock_cfg.ttl, clock)
-                try:
-                    await lock.acquire(lock_cfg.mode, lock_cfg.wait_timeout, poll)
-                except LockHeld as exc:
-                    result.units.append(UnitResult(src_name, name, None, "-", "skipped", error=str(exc)))
-                    continue
-                try:
-                    result.warnings += [f"{src_name}.{name}: {n}" for n in recover(store, layout)]
-                    units = plan_stream(store, layout, stream, now=now, run_id=run_id, engine=engine)
-                    parents = None
-                    if stream.parent is not None:
-                        parent_layout = StreamLayout(src_name, stream.parent.stream)
-                        parents = [r for f in committed_files(store, parent_layout) for r in _read_ndjson(f)]
-                    runner = UnitRunner(
-                        store=store,
-                        layout=layout,
-                        stream=stream,
-                        client=client,
-                        project=project,
-                        run_id=run_id,
-                        pii=stream_pii(stream, salt),
-                        lock=lock,
-                        clock=clock,
-                    )
-                    for unit in units:
-                        if unit.up_to_date:
-                            result.units.append(
-                                UnitResult(src_name, name, unit.partition, unit.window_id, "up_to_date")
-                            )
-                            continue
-                        if dry_run:
-                            result.units.append(
-                                UnitResult(src_name, name, unit.partition, unit.window_id, "planned")
-                            )
-                            continue
-                        try:
-                            result.units.append(await runner.run(unit, parents))
-                        except LimitExceeded as exc:
-                            result.units.append(
-                                UnitResult(
-                                    src_name, name, unit.partition, unit.window_id, "limit", error=str(exc)
-                                )
-                            )
-                        except DueError as exc:
-                            result.units.append(
-                                UnitResult(
-                                    src_name, name, unit.partition, unit.window_id, "failed", error=str(exc)
-                                )
-                            )
-                finally:
-                    lock.release()
+                await ctx.run_stream(client, src_name, name, streams[name])
     if not dry_run:
         store.write_json(
             run_summary(run_id),
@@ -561,6 +809,7 @@ async def run_project(
                 "run_id": run_id,
                 "due_version": __version__,
                 "profile": project.profile,
+                "retry_of": retry_of,
                 "started_at": now.isoformat(),
                 "finished_at": datetime.now(UTC).isoformat(),
                 "exit_code": result.exit_code,
@@ -569,3 +818,151 @@ async def run_project(
             },
         )
     return result
+
+
+@dataclass
+class _RunContext:
+    project: LoadedProject
+    store: Store
+    result: RunResult
+    run_id: str
+    now: datetime
+    engine: TemplateEngine
+    salt: str
+    clock: Clock
+    dry_run: bool
+    windows: Mapping[tuple[str, str], list[Window]] | None
+    retry: RetryPlan | None
+
+    def _unit(self, src: str, name: str, unit: UnitPlan, status: str, error: str | None = None) -> UnitResult:
+        return UnitResult(
+            src,
+            name,
+            unit.partition,
+            unit.window_id,
+            status,
+            error=error,
+            kind=unit.kind,
+            window_start=normalise(unit.window.start),
+            window_end=normalise(unit.window.end),
+            partition_values=unit.partition_values,
+        )
+
+    def _partition_options(self, src: str, stream: m.Stream) -> list[dict[str, Any]] | None:
+        if stream.matrix_from is None:
+            return None
+        feeder = read_records(
+            self.store, committed_files(self.store, StreamLayout(src, stream.matrix_from.stream))
+        )
+        fld = stream.matrix_from.field
+        values = list(dict.fromkeys(r.get(fld) for r in feeder if r.get(fld) is not None))
+        if not values:
+            raise ConfigError(
+                [
+                    Issue(
+                        f"matrix_from: stream '{stream.matrix_from.stream}' has no committed data "
+                        "yet; run it first"
+                    )
+                ]
+            )
+        return [{fld: v} for v in values]
+
+    def _plan(self, src: str, name: str, stream: m.Stream, layout: StreamLayout) -> list[UnitPlan]:
+        def plan(options: list[dict[str, Any]] | None, windows: list[Window] | None) -> list[UnitPlan]:
+            return plan_stream(
+                self.store,
+                layout,
+                stream,
+                now=self.now,
+                run_id=self.run_id,
+                engine=self.engine,
+                partition_options=options,
+                windows=windows,
+            )
+
+        if self.retry is not None:
+            units: list[UnitPlan] = []
+            for values, win in self.retry.get((src, name), []):
+                units += plan([values], [win])
+            return units
+        return plan(self._partition_options(src, stream), (self.windows or {}).get((src, name)))
+
+    async def run_stream(self, client: HttpClient, src: str, name: str, stream: m.Stream) -> None:
+        layout = StreamLayout(src, name)
+        lock_cfg = self.project.project.run.lock
+        poll = parse_duration(builtin_defaults()["internal"]["lake"]["lock_poll_interval"])
+        lock = LeaseLock(self.store, layout.lock, self.run_id, lock_cfg.ttl, self.clock)
+        try:
+            await lock.acquire(lock_cfg.mode, lock_cfg.wait_timeout, poll)
+        except LockHeld as exc:
+            self.result.units.append(UnitResult(src, name, None, "-", "skipped", error=str(exc)))
+            return
+        try:
+            notes, resumable = recover(self.store, layout)
+            self.result.warnings += [f"{src}.{name}: {n}" for n in notes]
+            try:
+                units = self._plan(src, name, stream, layout)
+            except ConfigError as exc:
+                self.result.units.append(UnitResult(src, name, None, "-", "failed", error=exc.summary()))
+                return
+            self._adopt(units, resumable, stream, layout, f"{src}.{name}")
+            parents = None
+            if stream.parent is not None:
+                parents = read_records(
+                    self.store, committed_files(self.store, StreamLayout(src, stream.parent.stream))
+                )
+            runner = UnitRunner(
+                store=self.store,
+                layout=layout,
+                stream=stream,
+                client=client,
+                project=self.project,
+                run_id=self.run_id,
+                pii=stream_pii(stream, self.salt),
+                lock=lock,
+                clock=self.clock,
+            )
+            for unit in units:
+                if unit.up_to_date:
+                    self.result.units.append(self._unit(src, name, unit, "up_to_date"))
+                elif self.dry_run:
+                    self.result.units.append(self._unit(src, name, unit, "planned"))
+                else:
+                    await self._execute(runner, unit, parents, src, name)
+        finally:
+            lock.release()
+
+    async def _execute(self, runner: UnitRunner, unit: UnitPlan, parents: Any, src: str, name: str) -> None:
+        try:
+            self.result.units.append(await runner.run(unit, parents))
+        except LimitExceeded as exc:
+            self.result.units.append(self._unit(src, name, unit, "limit", str(exc)))
+        except DueError as exc:
+            self.result.units.append(self._unit(src, name, unit, "failed", str(exc)))
+
+    def _adopt(
+        self,
+        units: list[UnitPlan],
+        resumable: dict[str, dict[str, Any]],
+        stream: m.Stream,
+        layout: StreamLayout,
+        label: str,
+    ) -> None:
+        """Attach a resumable staged attempt to the unit of the same window (G6); discard the rest."""
+        current = spec_hash(stream)
+        for unit in units:
+            for attempt, manifest in list(resumable.items()):
+                same = (
+                    manifest.get("window", {}).get("id") == unit.window_id
+                    and manifest.get("partition") == unit.partition
+                    and manifest.get("spec_hash") == current
+                )
+                if same and unit.kind != "snapshot":
+                    unit.resume = manifest
+                    del resumable[attempt]
+        for attempt in resumable:
+            self.store.delete(layout.manifest(attempt))
+            self.store.remove_tree(layout.staging(attempt))
+            self.result.warnings.append(
+                f"{label}: discarded unfinished attempt {attempt} (window or spec changed)"
+            )
