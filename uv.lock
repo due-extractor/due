@@ -958,7 +958,10 @@ zstd = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "lxml" },
     { name = "mypy" },
+    { name = "openpyxl" },
+    { name = "pyarrow" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "ruff" },
@@ -1002,7 +1005,10 @@ provides-extras = ["s3", "gcs", "azure", "parquet", "avro", "xml", "http2", "exc
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "lxml", specifier = ">=5.2" },
     { name = "mypy", specifier = ">=1.11" },
+    { name = "openpyxl", specifier = ">=3.1" },
+    { name = "pyarrow", specifier = ">=16" },
     { name = "pytest", specifier = ">=8.3" },
     { name = "pytest-cov", specifier = ">=5.0" },
     { name = "ruff", specifier = ">=0.6" },

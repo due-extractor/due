@@ -40,7 +40,7 @@ from due.secrets import SecretResolver
 from due.spec import models as m
 from due.spec.loader import builtin_defaults
 from due.spec.templating import TemplateEngine
-from due.units import parse_duration
+from due.units import parse_duration, parse_size
 
 log = logging.getLogger("due.http")
 EventCallback = Callable[[str, Mapping[str, Any]], None]
@@ -53,6 +53,7 @@ class Fetched:
     response: httpx.Response
     attempts: int
     not_modified: bool = False
+    path: Path | None = None  # set when the body was streamed to a file (downloads)
 
 
 @dataclass
@@ -126,6 +127,7 @@ class HttpClient:
         self.on_event = on_event or (lambda name, data: None)
         internal = builtin_defaults()["internal"]["http"]
         self._error_chars = int(internal["error_body_chars"])
+        self._chunk_bytes = parse_size(builtin_defaults()["internal"]["extract"]["download_chunk_bytes"])
         self._retry_after_max = parse_duration(internal["retry_after_max"]).total_seconds()
         self.retry = RetryPolicy(source.retry, rng or random.Random())
         cb = source.retry.circuit_breaker
@@ -176,7 +178,8 @@ class HttpClient:
     def build(self, parts: RequestParts) -> httpx.Request:
         return self._client.build_request(
             parts.method, parts.url, params=parts.params or None, headers=parts.headers or None,
-            json=parts.json if parts.data is None else None, data=parts.data,
+            json=parts.json if parts.data is None and parts.content is None else None, data=parts.data,
+            content=parts.content,
         )  # fmt: skip
 
     def summary(self, request: httpx.Request, status: int | None = None) -> RequestSummary:
@@ -199,6 +202,7 @@ class HttpClient:
         conditional: str = "none",
         authenticate: bool = True,
         raise_for_status: bool = True,
+        stream_to: Path | None = None,
     ) -> Fetched:
         failures = 0
         refreshed = False
@@ -217,8 +221,11 @@ class HttpClient:
                 if conditional != "none":
                     request.headers.update(self.conditional.headers_for(key, conditional))
                 try:
-                    response = await self._client.send(request)
-                    await response.aread()
+                    response = await self._client.send(request, stream=stream_to is not None)
+                    if stream_to is not None and response.status_code < httpx.codes.BAD_REQUEST:
+                        await self._stream_body(response, stream_to)
+                    else:
+                        await response.aread()
                 except httpx.HTTPError as exc:
                     kind = classify_exception(exc)
                     if kind is None or not self.retry.retries_kind(kind):
@@ -237,12 +244,16 @@ class HttpClient:
                 self.circuit.record_success()
                 if conditional != "none":
                     self.conditional.store(key, response)
-                return Fetched(response, failures + 1)
+                return Fetched(
+                    response, failures + 1, path=stream_to if status < httpx.codes.BAD_REQUEST else None
+                )
             if status in (httpx.codes.UNAUTHORIZED, httpx.codes.FORBIDDEN) and authenticate:
                 if not refreshed and await self.auth.refresh(status):
                     refreshed = True
                     continue
-                raise AuthError("authentication failed", self.summary(request, status), failures + 1)
+                reason = "authentication failed" if status == httpx.codes.UNAUTHORIZED else "access forbidden"
+                message = f"{reason} (HTTP {status}){self._snippet(response)}"
+                raise AuthError(message, self.summary(request, status), failures + 1)
             if self.retry.retries_status(status):
                 wait = None if self.rate.adaptive else parse_retry_after(response.headers.get("retry-after"),
                                                                          self.clock.wall())  # fmt: skip
@@ -254,6 +265,15 @@ class HttpClient:
             raise error(
                 f"HTTP {status}{self._snippet(response)}", self.summary(request, status), failures + 1
             )
+
+    async def _stream_body(self, response: httpx.Response, target: Path) -> None:
+        """Write a (possibly huge) body to `target` in chunks; memory stays flat (ADR-003)."""
+        try:
+            with target.open("wb") as fh:
+                async for chunk in response.aiter_bytes(self._chunk_bytes):
+                    fh.write(chunk)
+        finally:
+            await response.aclose()
 
     async def _after_failure(
         self,

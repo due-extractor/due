@@ -1,0 +1,17 @@
+# Open-Meteo: parameterised requests, one partition per location (matrix), raw columnar response
+spec_version: 1
+source:
+  name: openmeteo
+  base_url: https://api.open-meteo.com/v1
+streams:
+  forecast:
+    request:
+      path: /forecast
+      params:
+        latitude: "{{ partition.coords.split(',')[0] }}"
+        longitude: "{{ partition.coords.split(',')[1] }}"
+        hourly: temperature_2m
+        forecast_days: 1
+    records: "$"                         # one raw record per location (hourly arrays as returned)
+    matrix: { coords: ["12.97,77.59", "52.52,13.41"] }
+    full_refresh: { grain: hour }

@@ -76,7 +76,7 @@ def test_config_show_levels(connectors_dir: Path) -> None:
     source = runner.invoke(
         app, ["config", "show", "github", "-C", str(connectors_dir)], env={"COLUMNS": "200"}
     )
-    assert "retry.max_attempts" in source.stdout and "${GITHUB_TOKEN}" in source.stdout
+    assert "retry.max_attempts" in source.stdout and "${GITHUB_TOKEN:-}" in source.stdout
     stream = runner.invoke(
         app,
         ["config", "show", "usgs.earthquakes", "-C", str(connectors_dir), "-p", "cloud"],

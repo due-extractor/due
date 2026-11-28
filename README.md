@@ -21,7 +21,14 @@
 
 **M2 (HTTP core) is built.** It's a resilient async client: every auth type (API key, bearer, basic, OAuth2 client credentials, login chains, Python hooks), token-bucket and adaptive rate limiting (Retry-After, X-RateLimit-*, body backoff), retries with jittered backoff, a circuit breaker, safety limits, ETag/Last-Modified requests, corporate CA bundles, mTLS, proxies and optional HTTP/2. Secrets are redacted from every error.
 
-Pagination and sources (M3) and the lake sinks (M4) come next, towards release 0.1.
+**M3 (sources, pagination and decoders) is built.**
+- **Stream types:** REST, GraphQL, SOAP, file downloads (streamed to disk), request → poll → download reports, and child streams.
+- **Pagination:** all 7 styles, each guarded against loops.
+- **Decoders:** JSON, NDJSON, CSV/TSV, XML (XPath, entity-attack protection), Excel, Parquet, text and zip/gzip archives.
+- **Also:** matrix partitions and incremental windows.
+- **`due preview source.stream`** fetches real records without writing anything.
+
+17 example connectors on real public APIs are in [connectors/](connectors/). Next: the local NDJSON sink and `due run`, which complete release 0.1.
 
 ## Try it
 ```powershell
@@ -29,6 +36,8 @@ uv sync --group dev
 uv run due validate connectors
 uv run due config show usgs.earthquakes -C connectors -p cloud
 uv run due spec fields source.auth --mandatory
+uv run due preview wikipedia.recent_changes -C connectors -n 10
+uv run due preview github.issues -C connectors --partition repo=pandas-dev/pandas
 ```
 
 ## Develop

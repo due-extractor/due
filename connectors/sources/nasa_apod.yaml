@@ -1,0 +1,15 @@
+# NASA APOD: API key in the query string (DEMO_KEY fallback), date-range request
+spec_version: 1
+source:
+  name: nasa
+  base_url: https://api.nasa.gov
+  auth: { type: api_key, in: query, name: api_key, value: "${NASA_API_KEY:-DEMO_KEY}" }
+  rate_limit: { adaptive: true }
+streams:
+  apod:
+    request:
+      path: /planetary/apod
+      params: { start_date: "{{ (today() - days(3)) | date('%Y-%m-%d') }}", thumbs: "true" }
+    records: "$"
+    primary_key: date
+    full_refresh: { grain: day }

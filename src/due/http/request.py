@@ -26,6 +26,7 @@ class RequestParts:
     headers: dict[str, str]
     json: Any
     data: Mapping[str, str] | None = None  # form-encoded body (e.g. OAuth2 token requests)
+    content: str | bytes | None = None  # raw body (e.g. a SOAP envelope)
 
 
 class Renderer:

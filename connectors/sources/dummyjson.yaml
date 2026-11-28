@@ -1,0 +1,12 @@
+# DummyJSON: offset/limit (skip/limit) pagination with the API's own `total`
+spec_version: 1
+source:
+  name: dummyjson
+  base_url: https://dummyjson.com
+streams:
+  products:
+    request: { path: /products, params: { select: "title,price,category,stock" } }
+    records: products
+    paginate: { type: offset_limit, offset_param: skip, limit_param: limit, limit: 50, total_path: total }
+    primary_key: id
+    full_refresh: { grain: day }

@@ -1,0 +1,25 @@
+# Wikipedia RecentChanges: cursor pagination (continue.rccontinue), high-churn data
+spec_version: 1
+source:
+  name: wikipedia
+  base_url: https://en.wikipedia.org/w
+  # Wikimedia blocks clients without contact details in the User-Agent
+  # (https://meta.wikimedia.org/wiki/User-Agent_policy). Set WIKIMEDIA_CONTACT to your URL or email.
+  headers: { User-Agent: "due-examples/0.1 (${WIKIMEDIA_CONTACT:-https://pypi.org/project/due/})" }
+  limits: { max_pages: 5 }
+streams:
+  recent_changes:
+    request:
+      path: /api.php
+      params:
+        action: query
+        list: recentchanges
+        format: json
+        formatversion: 2
+        rclimit: 50
+        rcprop: "title|ids|timestamp|user|sizes"
+        continue: "-||"            # opts in to modern continuation; constant
+    records: query.recentchanges
+    paginate: { type: cursor, cursor_path: continue.rccontinue, param: rccontinue }
+    primary_key: rcid
+    full_refresh: { grain: hour }

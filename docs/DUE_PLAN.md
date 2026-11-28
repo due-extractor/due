@@ -302,11 +302,11 @@ All APIs below responded on 2026-11-27.
 | USGS Earthquakes | none | time window, `updatedafter`; JSON **and CSV** | time_window, true CDC, CSV decoding |
 | Open-Meteo | none | parameterised | backfill, matrix over locations |
 | Stack Exchange | none (quota) | `page` + `has_more` + `backoff` | backoff field, gzip |
-| Wikipedia RecentChanges | none | `continue` cursor | cursor pagination, high-churn CDC |
+| Wikipedia RecentChanges | none (contact UA) | `continue` cursor | cursor pagination, high-churn CDC. Wikimedia requires contact details in the User-Agent (`WIKIMEDIA_CONTACT`) |
 | Hacker News (Firebase) | none | ID list, then item | child/fan-out streams |
 | Countries GraphQL | none | GraphQL | GraphQL source |
 | NASA APOD | API key (`DEMO_KEY`) | date range | api_key in query, strict limits |
-| REST Countries | none | single large array | `none` paginator, wide nested records |
+| REST Countries | API key (v5) | single large array | `none` paginator. **2026-11-28:** v3.1 was deprecated by the provider, so the connector moved to v5, which needs a free key (live test skips without `RESTCOUNTRIES_API_KEY`) |
 | ECB euro reference rates | none | XML file | XML decoding, XPath selector |
 | DNEOnline calculator | none | SOAP (WSDL) | SOAP envelope requests |
 | NYC Open Data (Socrata) | none (app token optional) | `$limit/$offset`, CSV/JSON | file/CSV download, offset paging |
@@ -341,7 +341,7 @@ All APIs below responded on 2026-11-27.
   - spec models, templating, secret resolvers
   - `due validate`
 - **M2. HTTP core** ✅ (2026-11-27): async client, auth and request chaining, rate limiter, retry, circuit breaker, ETag, proxy/CA/mTLS, safety limits. Chaos tests against httpbin.
-- **M3. Sources and pagination:** the 7 paginators; REST, GraphQL, SOAP, file, child and report-poll sources; decoders (JSON, XML, CSV, Excel, Parquet, archives); selectors; matrix runs.
+- **M3. Sources and pagination** ✅ (2026-11-28; report-poll is unit-tested only, since no free public report API exists): the 7 paginators; REST, GraphQL, SOAP, file, child and report-poll sources; decoders (JSON, XML, CSV, Excel, Parquet, archives); selectors; matrix runs.
 - **M4. Processing and lake:**
   - dedup, typed CDC, lookback, backfill
   - fsspec sink (local, S3, GCS, ADLS) writing NDJSON, CSV, Parquet and Avro
@@ -409,6 +409,8 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
   - `due validate --check-secrets` checks the actual values against those rules, and never prints secret values.
   - Param defaults are used when the variable isn't set.
 
+**Clarification C2, 2026-11-28 (found in M3):** for `api_key` and `bearer`, an empty resolved value (e.g. `${GITHUB_TOKEN:-}`) means no credential is sent, so public APIs work anonymously with the same spec. Additive, not breaking.
+
 **Clarification C1, 2026-11-27 (found in M1):** the project `name` may contain hyphens, because it never becomes a lake path, so the frozen sample `due-examples` is valid. Source, stream, profile and channel names keep the strict rule. This is not a breaking change.
 
 **Change 6, 2026-11-27 (approved): design approved and spec v1 frozen.**
@@ -437,4 +439,4 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 1. Rotate the leaked Slack webhook (D1).
 2. Create the new `due` GitHub repo (empty for now).
 3. ~~Design review~~ ✅ approved 2026-11-27, spec v1 frozen.
-4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅. **Next: M3 (sources and pagination)**, toward release 0.1.
+4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅ · ~~M3 (sources, pagination, decoders, `due preview`)~~ ✅. **Next: the minimal local NDJSON sink + `due run`**, which completes release 0.1.

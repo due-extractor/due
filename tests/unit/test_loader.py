@@ -16,7 +16,8 @@ from tests.conftest import MINIMAL_SOURCE, MakeProject
 @pytest.mark.parametrize("profile", ["dev", "cloud"])
 def test_sample_project_loads(connectors_dir: Path, profile: str) -> None:
     p = load_project(connectors_dir, profile, env={})
-    assert set(p.sources) == {"countries", "ecb", "github", "hackernews", "usgs"}
+    assert {"countries", "ecb", "github", "hackernews", "usgs", "wikipedia", "dneonline"} <= set(p.sources)
+    assert len(p.sources) == 16
     usgs = p.sources["usgs"].streams["earthquakes"].spec
     assert isinstance(usgs.paginate, m.OffsetLimitPaginator)
     assert (usgs.paginate.start, usgs.paginate.offset_param) == (1, "offset")  # user + defaults
@@ -25,7 +26,9 @@ def test_sample_project_loads(connectors_dir: Path, profile: str) -> None:
     expected = ("parquet", "zstd") if profile == "cloud" else ("ndjson", "gzip")
     assert (usgs.destination.format, usgs.destination.compression) == expected
     gh = p.sources["github"]
-    assert isinstance(gh.spec.auth, m.BearerAuth) and gh.spec.auth.token == "${GITHUB_TOKEN}"
+    assert (
+        isinstance(gh.spec.auth, m.BearerAuth) and gh.spec.auth.token == "${GITHUB_TOKEN:-}"
+    )  # optional credential (C2)
     assert gh.streams["issues"].spec.primary_key == ["id"]
     assert gh.streams["issues"].spec.limits.max_requests == 5000  # source limits cascade
 

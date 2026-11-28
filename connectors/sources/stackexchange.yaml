@@ -1,0 +1,14 @@
+# Stack Exchange: page/pagesize pagination and the body `backoff` throttling field
+spec_version: 1
+source:
+  name: stackexchange
+  base_url: https://api.stackexchange.com/2.3
+  rate_limit: { requests_per_second: 1, adaptive: true, backoff_field: backoff }
+  limits: { max_pages: 3 }               # anonymous quota is 300 requests/day
+streams:
+  questions:
+    request: { path: /questions, params: { site: stackoverflow, order: desc, sort: activity } }
+    records: items
+    paginate: { type: page_number, param: page, size_param: pagesize, size: 50, start: 1 }
+    primary_key: question_id
+    full_refresh: { grain: hour }

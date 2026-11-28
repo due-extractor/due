@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+import os
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -14,7 +16,15 @@ from rich.table import Table
 
 from due import __version__
 from due._brand import BYLINE, PRODUCT, TAGLINE, version_line
-from due.errors import ConfigError, DueError, ExitCode
+from due.errors import (
+    ConfigError,
+    DueError,
+    ExitCode,
+    HookError,
+    LimitExceeded,
+    MissingExtra,
+    SecretError,
+)
 from due.spec.loader import PROJECT_FILE, load_project
 from due.spec.merge import Origins, get_path
 from due.spec.validate import validate as run_validate
@@ -157,6 +167,81 @@ class ConfigError_(DueError):
     pass
 
 
+# ---------------------------------------------------------------- preview
+
+
+def _parse_partition(values: list[str] | None) -> dict[str, str] | None:
+    if not values:
+        return None
+    out: dict[str, str] = {}
+    for item in values:
+        key, sep, value = item.partition("=")
+        if not sep:
+            raise ConfigError_(f"--partition expects key=value, got '{item}'")
+        out[key] = value
+    return out
+
+
+@app.command("preview")
+def preview_cmd(
+    selection: Annotated[str, typer.Argument(help="Stream to preview, as 'source.stream'.")],
+    project: ProjectOpt = Path(),
+    profile: ProfileOpt = None,
+    limit: Annotated[int | None, typer.Option("--limit", "-n", help="Records to fetch.")] = None,
+    partition: Annotated[
+        list[str] | None, typer.Option("--partition", help="Matrix partition, e.g. repo=python/cpython.")
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Print records as NDJSON.")] = False,
+) -> None:
+    """Fetch the first records of a stream from the live API. Nothing is written."""
+    import asyncio
+
+    from due.preview import preview
+    from due.sources import dumps_record
+    from due.spec.loader import builtin_defaults
+
+    loaded = load_project(project, profile)
+    n = limit or int(builtin_defaults()["internal"]["extract"]["preview_records"])
+    result = asyncio.run(preview(loaded, selection, limit=n, partition=_parse_partition(partition)))
+    if as_json:
+        for record in result.records:
+            out.print(dumps_record(record), markup=False, highlight=False, soft_wrap=True)
+        return
+    where = (
+        f" · partition {result.partition} (1 of {result.partitions_available})" if result.partition else ""
+    )
+    window = f" · window {result.window}" if result.window else ""
+    out.print(f"[bold]{result.source}.{result.stream}[/bold]: {len(result.records)} record(s) from "
+              f"{result.pages} page(s), {result.requests} request(s){where}{window}")  # fmt: skip
+    if not result.records:
+        return
+    columns = result.fields[: int(builtin_defaults()["internal"]["extract"]["preview_columns"])]
+    table = Table(pad_edge=False, show_lines=False)
+    for col in columns:
+        table.add_column(
+            escape(col),
+            overflow="ellipsis",
+            no_wrap=True,
+            max_width=int(builtin_defaults()["internal"]["extract"]["preview_column_width"]),
+        )  # due: allow-literal — display width
+    for record in result.records:
+        table.add_row(*(escape(_cell(record.get(col))) for col in columns))
+    more = len(result.fields) - len(columns)
+    if more > 0:
+        table.caption = f"+{more} more field(s); use --json to see full records"
+    out.print(table)
+
+
+def _cell(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, dict | list):
+        from due.sources import dumps_record
+
+        return dumps_record(value) if isinstance(value, dict) else str(value)
+    return str(value)
+
+
 # ---------------------------------------------------------------- spec fields / schema
 
 
@@ -237,6 +322,15 @@ def ensure_utf8_output() -> None:
             reconfigure(encoding="utf-8", errors="replace")
 
 
+def _silence_stdout() -> None:
+    """After the reader closed the pipe, point stdout at devnull so interpreter shutdown is quiet."""
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+    except (OSError, ValueError):
+        pass
+
+
 def run() -> None:
     """Console-script entry point: maps DUE errors to exit codes and readable messages."""
     ensure_utf8_output()
@@ -251,12 +345,27 @@ def run() -> None:
             label = "[red]error[/red]  " if issue.severity == "error" else "[yellow]warning[/yellow]"
             err.print(f"{label} {issue.render()}")
         sys.exit(ExitCode.CONFIG)
-    except DueError as exc:
-        err.print(f"[red]error[/red] {exc}")
+    except LimitExceeded as exc:
+        err.print(f"[yellow]stopped[/yellow] {escape(str(exc))}")
+        sys.exit(ExitCode.LIMIT)
+    except (ConfigError_, SecretError, MissingExtra, HookError) as exc:
+        err.print(f"[red]error[/red] {escape(str(exc))}")
         sys.exit(ExitCode.CONFIG)
+    except DueError as exc:  # runtime failures: HTTP, decoding, pagination, source errors
+        err.print(f"[red]error[/red] {escape(str(exc))}")
+        sys.exit(ExitCode.FAILED)
     except (typer.Abort, KeyboardInterrupt):
         err.print("aborted")
         sys.exit(ExitCode.FAILED)
+    except BrokenPipeError:
+        _silence_stdout()
+        sys.exit(ExitCode.OK)
+    except OSError as exc:
+        # Windows reports a reader that closed early (`due preview … | head`) as EINVAL, not EPIPE
+        if exc.errno in (errno.EPIPE, errno.EINVAL):
+            _silence_stdout()
+            sys.exit(ExitCode.OK)
+        raise
     except Exception as exc:
         # click usage errors (typer may vendor click, so match the interface, not the class)
         show, code = getattr(exc, "show", None), getattr(exc, "exit_code", None)

@@ -1,0 +1,12 @@
+# JSONPlaceholder: RFC 5988 Link-header pagination over _page/_limit
+spec_version: 1
+source:
+  name: jsonplaceholder
+  base_url: https://jsonplaceholder.typicode.com
+streams:
+  posts:
+    request: { path: /posts, params: { _page: 1, _limit: 25 } }
+    records: "$"
+    paginate: { type: link_header }
+    primary_key: id
+    full_refresh: { grain: day }

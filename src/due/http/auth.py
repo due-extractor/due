@@ -54,6 +54,8 @@ class ApiKeyAuthenticator:
 
     async def apply(self, request: httpx.Request) -> None:
         value = self.renderer.text(self.spec.value, {})
+        if not value:  # optional credential left empty (e.g. ${KEY:-}): send none
+            return
         if self.spec.in_ == "header":
             request.headers[self.spec.name] = value
         else:
@@ -69,7 +71,9 @@ class BearerAuthenticator:
     renderer: Renderer
 
     async def apply(self, request: httpx.Request) -> None:
-        request.headers["Authorization"] = f"Bearer {self.renderer.text(self.spec.token, {})}"
+        token = self.renderer.text(self.spec.token, {})
+        if token:  # optional credential left empty (e.g. ${TOKEN:-}): send none
+            request.headers["Authorization"] = f"Bearer {token}"
 
     async def refresh(self, status: int) -> bool:
         return False

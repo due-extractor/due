@@ -181,6 +181,8 @@ auth:                              # request chaining
 auth: { type: hook, hook: "hooks.mycorp:sign" }   # async def sign(request, ctx) -> request
 ```
 
+**Optional credentials (clarification C2):** for `api_key` and `bearer`, a value that resolves to an empty string, e.g. `${GITHUB_TOKEN:-}`, sends no credential at all. That makes public-or-authenticated APIs work without separate specs.
+
 ### 2.2 `rate_limit`
 ```yaml
 rate_limit:

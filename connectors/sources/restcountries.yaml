@@ -1,0 +1,16 @@
+# REST Countries v5: bearer API key (free tier), one dataset.
+# 2026-11-28: v3.1 was deprecated by the provider (it now returns an error payload), so this moved
+# to v5. NOTE: the v5 response shape is unverified until RESTCOUNTRIES_API_KEY is set; records are
+# auto-detected (SPEC §3.4) and `due preview` will show what arrives.
+spec_version: 1
+source:
+  name: restcountries
+  base_url: https://api.restcountries.com
+  auth: { type: bearer, token: "${RESTCOUNTRIES_API_KEY:-}" }
+streams:
+  countries:
+    request: { path: /countries/v5, params: { limit: 300 } }
+    primary_key: cca3
+    full_refresh: { grain: day }
+    integrity:
+      min_records: { value: 200, action: fail }   # catches silent API changes like the v3.1 deprecation

@@ -63,6 +63,10 @@ dev = [
     "ruff>=0.6",
     "mypy>=1.11",
     "types-PyYAML>=6.0",
+    # optional-extra libraries, so their decoder paths are tested too (core-only paths are forced in tests)
+    "lxml>=5.2",
+    "openpyxl>=3.1",
+    "pyarrow>=16",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -77,6 +81,9 @@ src = ["src", "tests", "tools"]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "C4", "PTH"]
 ignore = ["RUF001", "RUF002", "RUF003"]  # allow typographic characters (·, →) in strings/comments
 
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["E501"]  # tests embed inline YAML specs; splitting them hurts readability
+
 [tool.mypy]
 python_version = "3.12"
 strict = true
@@ -85,7 +92,7 @@ plugins = ["pydantic.mypy"]
 warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
-module = ["jmespath.*", "keyring.*", "boto3.*", "google.*", "azure.*"]
+module = ["jmespath.*", "keyring.*", "boto3.*", "google.*", "azure.*", "openpyxl.*", "pyarrow.*", "lxml.*", "defusedxml.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

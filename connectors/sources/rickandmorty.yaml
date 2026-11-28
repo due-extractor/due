@@ -1,0 +1,12 @@
+# Rick and Morty API: page-number pagination, stopping at info.pages
+spec_version: 1
+source:
+  name: rickandmorty
+  base_url: https://rickandmortyapi.com/api
+streams:
+  characters:
+    request: { path: /character }
+    records: results
+    paginate: { type: page_number, param: page, start: 1, total_pages_path: info.pages }
+    primary_key: id
+    full_refresh: { grain: day }

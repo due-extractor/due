@@ -23,6 +23,17 @@ params:                              # every ${NAME} placeholder, declared and v
     required: false
     secret: true
     min: 16
+  NASA_API_KEY:
+    description: NASA API key (the shared DEMO_KEY fallback allows ~30 requests/hour)
+    required: false
+    secret: true
+  WIKIMEDIA_CONTACT:
+    description: Your contact URL or email for the Wikimedia User-Agent policy
+    required: false
+  RESTCOUNTRIES_API_KEY:
+    description: REST Countries v5 API key (free tier; v3.1 was deprecated)
+    required: false
+    secret: true
   DUE_EXAMPLE_BUCKET:
     description: GCS bucket used by the 'cloud' profile
     required: false

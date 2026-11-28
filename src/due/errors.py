@@ -135,3 +135,18 @@ class LimitExceeded(DueError):
 
 class HookError(DueError):
     """A user hook could not be loaded or raised an error."""
+
+
+# ---------------------------------------------------------------- extraction (M3)
+
+
+class DecodeError(DueError):
+    """A response body could not be decoded or the record selector failed."""
+
+
+class PaginationLoop(DueError):
+    """The API repeated a page, cursor or URL: stopping instead of looping forever (legacy D2)."""
+
+
+class SourceError(DueError):
+    """A source-level failure (e.g. GraphQL errors, a report that failed or timed out)."""

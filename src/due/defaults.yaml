@@ -166,3 +166,12 @@ internal:
     oauth2_default_ttl: 1h               # token lifetime when the server sends no expires_in
     error_body_chars: 300                # response text kept in error messages (redacted)
     circuit_half_open_trials: 1          # trial requests allowed after the cooldown
+  extract:
+    auto_record_keys: [data, results, items, records, list, value]   # SPEC §3.4, tried when `records` is omitted
+    csv_encoding: utf-8-sig            # strips a UTF-8 BOM when present
+    download_chunk_bytes: 1MB          # streaming download chunk size (file / report downloads)
+    preview_records: 20                # default for `due preview -n`
+    preview_columns: 8                 # columns shown in the preview table (all fields with --json)
+    preview_column_width: 40           # max characters per preview table cell
+    sniff_bytes: 64                    # bytes inspected when guessing a payload's format
+    error_list_items: 10               # items listed in error messages (e.g. zip members)

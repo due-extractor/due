@@ -1,0 +1,13 @@
+# PokeAPI: next-URL pagination (`next` holds the full URL of the following page)
+spec_version: 1
+source:
+  name: pokeapi
+  base_url: https://pokeapi.co/api/v2
+  limits: { max_pages: 10 }
+streams:
+  pokemon:
+    request: { path: /pokemon, params: { limit: 200 } }
+    records: results
+    paginate: { type: next_url, next_path: next }
+    primary_key: name
+    full_refresh: { grain: day }

@@ -118,5 +118,9 @@ class TemplateEngine:
             for name in sorted(unknown)
         ]
 
+    def evaluate(self, expression: str, context: Mapping[str, Any]) -> Any:
+        """Evaluate a sandboxed expression such as `status == 'DONE'` (report polling)."""
+        return self._env.compile_expression(expression, undefined_to_none=True)(**context)
+
     def render(self, text: str, context: Mapping[str, Any]) -> str:
         return self._env.from_string(text).render(**context)

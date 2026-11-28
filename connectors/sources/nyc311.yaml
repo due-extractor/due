@@ -1,0 +1,17 @@
+# NYC Open Data (Socrata): CSV download with $offset/$limit pagination
+spec_version: 1
+source:
+  name: nyc311
+  base_url: https://data.cityofnewyork.us
+  limits: { max_pages: 2 }
+streams:
+  service_requests:
+    request:
+      path: /resource/erm2-nwe9.csv
+      params:
+        $select: "unique_key,created_date,complaint_type,borough,status"
+        $order: unique_key DESC
+    decode: { format: csv }
+    paginate: { type: offset_limit, offset_param: $offset, limit_param: $limit, limit: 1000 }
+    primary_key: unique_key
+    full_refresh: { grain: day }

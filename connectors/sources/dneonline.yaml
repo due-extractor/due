@@ -1,0 +1,22 @@
+# DNEOnline calculator: SOAP 1.1 request envelope, XML response with namespaces
+spec_version: 1
+source:
+  name: dneonline
+  base_url: http://www.dneonline.com
+streams:
+  add:
+    type: soap
+    soap:
+      endpoint: /calculator.asmx
+      action: http://tempuri.org/Add
+      envelope: |
+        <?xml version="1.0" encoding="utf-8"?>
+        <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+          <soap:Body>
+            <Add xmlns="http://tempuri.org/"><intA>{{ partition.a }}</intA><intB>2</intB></Add>
+          </soap:Body>
+        </soap:Envelope>
+    decode: { format: xml, namespaces: { t: "http://tempuri.org/" } }
+    records: "//t:AddResponse"
+    matrix: { a: [40, 1000] }
+    full_refresh: { grain: run }
