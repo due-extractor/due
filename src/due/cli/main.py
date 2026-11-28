@@ -361,8 +361,20 @@ def _render_run(result: Any, dry_run: bool) -> None:
     table.caption = f"lake: {result.lake} · ↺ replaced the window · ⟳ resumed · −n tombstones"
     out.print(table)
     for u in result.units:
+        label = escape(f"{u.source}.{u.stream}" + (f" [{u.partition}]" if u.partition else ""))
+        for e in getattr(u, "events", []):
+            if e.get("event") == "pii.detected":
+                text = (
+                    f"PII ({e['detector']}) in field '{e['field']}' → {e['action']}; "
+                    "add a pii.fields rule to decide"
+                )
+            elif e.get("event") == "integrity.failed":
+                continue  # shown as the unit's error below
+            else:
+                text = str(e.get("message") or e.get("event"))
+            out.print(f"[yellow]{escape(str(e.get('event')))}[/yellow] {label}: {escape(text)}")
         if u.error:
-            err.print(f"[red]{escape(u.source)}.{escape(u.stream)}[/red]: {escape(u.error)}")
+            err.print(f"[red]{label}[/red]: {escape(u.error)}")
     raise typer.Exit(result.exit_code)
 
 

@@ -285,7 +285,21 @@ release: delete lock.json if owner matches
 | `max_rejected_ratio` | `rejected / (fetched + rejected) > value` | `records.rejected` + integrity event |
 
 - **Pagination loops** (`PaginationLoop`) and missing key or cursor fields are detected inline (§4.2), not here.
-- **A `fail` result** raises `IntegrityFailed`. The attempt stays uncommitted, the previous data stays current, and the state doesn't move.
+- **A `fail` result** blocks the commit. The staged attempt is discarded, the previous data stays current, and the state doesn't move. The unit reports `failed` with the check's message (exit code 1).
+- **Totals:** the API's total is read from the last page of each pagination sequence, using `reconcile_total.path`, else the paginator's `total_path`, else `total_pages_path`. Child streams sum the totals across parents. Page totals are compared with pages fetched.
+- **History:** `volume_collapse` uses the `fetched` counts of recent committed attempts, kept in the partition's state file (`history`, capped at `internal.lake.history_runs_kept`).
+- **Results:** the results go into the manifest (`integrity`), the unit result and the run summary, together with the unit's events.
+
+### 4.8a PII detection (SPEC §3.7)
+- **Order:** explicit `pii.fields` rules run first. Detection then scans the remaining string values, including those in nested objects and lists.
+- **Detectors:** the patterns live in `defaults.yaml` under `internal.pii.detectors`.
+  - `email` and `token` *search* inside a value, because free text leaks too.
+  - `phone`, `card` and `ip` must match the *whole* value, with extra checks: digit counts; bare digit strings and IP addresses are never phones; cards need a known prefix and a valid Luhn checksum.
+  - `email` ignores hits inside URLs and file-extension "domains" such as `logo@2x.png`.
+- **Flagging:** a matching value gets `pii.default_action`. Its field is flagged, so every later value of that field in the unit gets the same action, and one `pii.detected` event is raised.
+- **Resume:** flagged fields are stored in the resume checkpoint.
+- **Key fields:** on `primary_key` and `cursor_field` paths, `mask` and `drop` become `hash`, so keys stay distinct and stable.
+- **Empty salt:** hashing with an empty salt raises `pii.unsalted`.
 
 ### 4.9 Observed fields and output schema (no registry, no drift alerts)
 - **Field observation:** while landing records, DUE collects the field paths and their JSON types (null, bool, int, float, string, object, array) into the manifest's `fields` list. It's purely informational for downstream tools, with no comparison, versioning or alerts.

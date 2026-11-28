@@ -15,7 +15,7 @@ import shutil
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import aclosing
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -29,6 +29,8 @@ from due.http.client import HttpClient
 from due.http.clock import Clock
 from due.http.limits import LimitTracker
 from due.http.request import RequestParts
+from due.integrity import PiiGuard, UnitStats, evaluate
+from due.integrity.checks import failed
 from due.lake.keyindex import KeyIndex
 from due.lake.layout import StreamLayout, run_summary
 from due.lake.lock import LeaseLock
@@ -38,7 +40,6 @@ from due.lake.writer import PartInfo, PartWriter, check_destination
 from due.run.planner import UnitPlan, plan_stream
 from due.run.records import (
     MISSING,
-    PiiPolicy,
     RecordContext,
     canonical_hash,
     get_path,
@@ -97,6 +98,8 @@ class UnitResult:
     window_end: Any = None
     partition_values: dict[str, Any] = field(default_factory=dict)
     resumed: bool = False
+    integrity: list[dict[str, Any]] = field(default_factory=list)
+    events: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -250,6 +253,7 @@ def recover(store: Store, layout: StreamLayout) -> tuple[list[str], dict[str, di
                     pointer["attempt"],
                     after,
                     manifest.get("snapshot_at"),
+                    (manifest.get("counts") or {}).get("fetched"),
                 )
                 changed = True
                 notes.append(f"rolled state forward to attempt {pointer['attempt']} (window {win})")
@@ -265,6 +269,7 @@ def advance(
     attempt: str,
     watermark: Any,
     snapshot_at: str | None = None,
+    fetched: int | None = None,
 ) -> None:
     windows = state.setdefault("windows", {})
     windows[window_id] = {"seq": seq, "attempt": attempt}
@@ -281,6 +286,9 @@ def advance(
             state["watermark"] = watermark
     if snapshot_at is not None:
         state["last_snapshot"] = {"seq": seq, "at": snapshot_at}
+    elif fetched is not None:  # volume_collapse baseline (SPEC §3.8): recent committed counts
+        history = [*state.get("history", []), {"window": window_id, "fetched": fetched}]
+        state["history"] = history[-int(builtin_defaults()["internal"]["lake"]["history_runs_kept"]) :]
     state["updated_at"] = datetime.now(UTC).isoformat()
     state["format"] = 1
 
@@ -308,12 +316,13 @@ class UnitRunner:
         client: HttpClient,
         project: LoadedProject,
         run_id: str,
-        pii: PiiPolicy,
+        pii: PiiGuard,
         lock: LeaseLock,
         clock: Clock,
     ) -> None:
         self.store, self.layout, self.stream, self.client = store, layout, stream, client
-        self.project, self.run_id, self.pii, self.lock, self.clock = project, run_id, pii, lock, clock
+        self.project, self.run_id, self.lock, self.clock = project, run_id, lock, clock
+        self.pii_template, self.pii = pii, pii
         self.hash_chars = int(builtin_defaults()["internal"]["lake"]["key_hash_chars"])
         self.spec_hash = spec_hash(stream)
 
@@ -344,6 +353,8 @@ class UnitRunner:
         resume = unit.resume if self.resumable() else None
         attempt = str(resume["attempt_id"]) if resume else new_ulid(self.clock.wall())
         result.attempt, result.resumed = attempt, resume is not None
+        flagged = dict(((resume or {}).get("checkpoint") or {}).get("pii_flagged") or {})
+        self.pii = replace(self.pii_template, flagged=flagged, events=[], hashed=False)  # per unit
         local = Path(tempfile.mkdtemp(prefix=f"due-{attempt}-"))
         try:
             if unit.kind == "snapshot":
@@ -423,9 +434,14 @@ class UnitRunner:
         )
         extracted_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
         checkpointed = len(writer.parts)
+        reported: dict[str, int] = {}
+        not_modified = False
         async with aclosing(pages) as stream_pages:
             async for page in stream_pages:
                 work.counts["pages"] += 1
+                not_modified = not_modified or page.not_modified
+                if page.reported_total is not None:
+                    reported[page.total_kind] = reported.get(page.total_kind, 0) + page.reported_total
                 self.lock.renew()
                 for raw in page.records:
                     self._record(raw, work, writer, rejected, index, window, ctx, extracted_at)
@@ -435,6 +451,28 @@ class UnitRunner:
                     checkpointed = len(writer.parts)
                     self._checkpoint(manifest, attempt, writer, rejected, work, page)
         parts, rejected_parts = writer.close(), rejected.close()
+        checks = evaluate(
+            stream.integrity,
+            UnitStats(
+                fetched=work.counts["fetched"],
+                rejected=work.counts["rejected"],
+                pages=work.counts["pages"],
+                reported_records=reported.get("records"),
+                reported_pages=reported.get("pages"),
+                not_modified=not_modified,
+                history=[int(h["fetched"]) for h in unit.state.get("history", [])],
+            ),
+        )
+        result.integrity = [c.as_dict() for c in checks]
+        result.events = self._events(checks)
+        manifest["integrity"], manifest["pii_detected"] = result.integrity, self.pii.events
+        blocking = failed(checks)
+        if blocking:  # SPEC §3.8: no commit; the previous data stays current and state doesn't move
+            self.store.delete(L.manifest(attempt))
+            self.store.remove_tree(L.staging(attempt))
+            result.counts = work.counts
+            result.error = "integrity check failed: " + "; ".join(f"{c.check}: {c.message}" for c in blocking)
+            return result
         if index is not None:
             for key, (short, cur) in work.seen.items():
                 index.remember(key, short, cur)
@@ -530,6 +568,19 @@ class UnitRunner:
             key = record_key(record, self.stream.primary_key)
             index.add_stored(key if isinstance(key, str) else None, str(digest)[: self.hash_chars])
 
+    def _events(self, checks: list[Any]) -> list[dict[str, Any]]:
+        """Alert events of this unit (delivered by M6 alerting; recorded in the run summary now)."""
+        events = [{"event": c.event, "check": c.check, "message": c.message} for c in checks if c.event]
+        events += self.pii.events
+        if self.pii.hashed and not self.pii.policy.salt:
+            events.append(
+                {
+                    "event": "pii.unsalted",
+                    "message": "pii.salt is empty: hashed values can be guessed; set a salt",
+                }
+            )
+        return events
+
     def _mark(self, attempt: str) -> None:
         """A staging marker that survives publishing, so recovery always finds the attempt."""
         self.store.write_json(f"{self.layout.staging(attempt)}/_attempt.json", {"attempt": attempt})
@@ -556,6 +607,7 @@ class UnitRunner:
             "parts": [asdict(pi) for pi in writer.parts],
             "rejected_parts": [asdict(pi) for pi in rejected.parts],
             "max_cursor": normalise(work.max_cursor),
+            "pii_flagged": dict(self.pii.flagged),
             "at": datetime.now(UTC).isoformat(),
         }
         self.store.write_json(self.layout.manifest(attempt), manifest)
@@ -724,7 +776,15 @@ class UnitRunner:
         fault("after_keyindex")
         state, version = s.read_json(L.state(unit.partition))
         state = state or {}
-        advance(state, unit.window_id, unit.seq, attempt, watermark, manifest.get("snapshot_at"))
+        advance(
+            state,
+            unit.window_id,
+            unit.seq,
+            attempt,
+            watermark,
+            manifest.get("snapshot_at"),
+            counts.get("fetched"),
+        )
         s.put_if_match(L.state(unit.partition), state, version)  # LAST: state never ahead of data (G3)
         fault("after_state")
         s.remove_tree(L.staging(attempt))
@@ -860,11 +920,6 @@ async def run_project(
     engine = TemplateEngine()
     now = now or datetime.now(UTC)
     salt = resolver.resolve(project.project.pii.salt) if project.project.pii.salt else ""
-    if project.project.pii.detect:
-        result.warnings.append(
-            "PII auto-detection arrives in release 0.5; only explicitly listed pii.fields "
-            "are protected in this run"
-        )
     ctx = _RunContext(project, lakes, result, run_id, now, engine, salt, clock, dry_run, windows, retry)
     for src_name, names in chosen.items():
         src: EffectiveSource = project.sources[src_name]
@@ -1004,7 +1059,7 @@ class _RunContext:
                 client=client,
                 project=self.project,
                 run_id=self.run_id,
-                pii=stream_pii(stream, self.salt),
+                pii=stream_pii(stream, self.salt, self.project.project.pii),
                 lock=lock,
                 clock=self.clock,
             )

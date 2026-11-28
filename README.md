@@ -48,7 +48,16 @@
 - **Housekeeping:** `due retry RUN_ID` re-runs only failed units with their original windows; `due state show|reset`; `due prune` applies `retention`.
 - **Crash suite:** tests kill a run at every commit step and check that no data is lost or duplicated and state never runs ahead (G1–G7).
 
-Not yet: PII auto-detection, integrity checks, alerts (0.5).
+**M5 (integrity and PII) is built**, and goes out in 0.5 together with M6:
+- **Integrity checks:**
+  - `reconcile_total` compares the fetched count with the API's own total, and is on automatically when the paginator reads one.
+  - `min_records` catches a silent `200 []`.
+  - `volume_collapse` warns when the count drops far below recent runs.
+  - `max_rejected_ratio` limits keyless or unparseable records.
+  - `fail` blocks the commit and keeps the previous data. `warn` commits and reports it.
+- **PII detection** of emails, phone numbers, card numbers, tokens and IP addresses, before anything is written. A detected field gets `pii.default_action` and a `pii.detected` notice, so you can add an explicit `pii.fields` rule.
+
+Not yet: alerts (M6, also in 0.5).
 
 ## Install
 ```powershell

@@ -41,6 +41,10 @@ class Page:
     records: list[dict[str, Any]]
     not_modified: bool = False
     next_parts: RequestParts | None = None  # the following request (resume checkpoints)
+    reported_total: int | None = None
+    """The API's own total, on the last page of a pagination sequence (integrity.reconcile_total)."""
+    total_kind: str = "records"
+    """What `reported_total` counts: records, or pages (from a paginator's total_pages_path)."""
 
 
 def _json_body(response: httpx.Response) -> Any:
@@ -175,10 +179,40 @@ class StreamExtractor:
             body, records = self._decode(fetched, ctx)
             self.client.limits.count_records(len(records))
             nxt = paginator.next(parts, PageInfo(fetched.response, body, len(records), number))
+            total, kind = self._reported_total(body) if nxt is None else (None, "records")
             yield Page(
-                number, str(fetched.response.url), fetched.response.status_code, records, next_parts=nxt
+                number,
+                str(fetched.response.url),
+                fetched.response.status_code,
+                records,
+                next_parts=nxt,
+                reported_total=total,
+                total_kind=kind,
             )
             parts = nxt
+
+    def _reported_total(self, body: Any) -> tuple[int | None, str]:
+        """The API's total from the last page (SPEC §3.8): `reconcile_total.path`, else the paginator's."""
+        check = self.stream.integrity.reconcile_total
+        if check is None or body is None or not isinstance(body, Mapping | list):
+            return None, "records"
+        path, kind = check.path, "records"
+        if path is None:
+            path = getattr(self.stream.paginate, "total_path", None)
+        if path is None:
+            path, kind = getattr(self.stream.paginate, "total_pages_path", None), "pages"
+        if not path:
+            return None, kind
+        try:
+            value = jmespath.search(path, body)
+        except jmespath.exceptions.JMESPathError:
+            return None, kind
+        if isinstance(value, bool) or not isinstance(value, int | float | str):
+            return None, kind
+        try:
+            return int(value), kind
+        except ValueError:
+            return None, kind
 
     async def _send(self, parts: RequestParts, conditional: str, download: bool) -> Fetched:
         if not download:

@@ -348,7 +348,7 @@ All APIs below responded on 2026-11-27.
   - commit protocol, `_current` pointers and supersede, manifests, in-lake state, `_rejected/`
   - run locking, metadata columns, delete detection, retention, `due retry`
   - an **idempotency test suite** that kills runs at every commit step and asserts G1–G7
-- **M5. Integrity and PII:** pagination integrity, required key and cursor fields, `reconcile_total`, `min_records`, `volume_collapse`, `max_rejected_ratio`, PII detection and actions.
+- **M5. Integrity and PII** ✅ (2026-11-28; checked on all 17 real connectors, Windows and Linux): pagination integrity, required key and cursor fields, `reconcile_total`, `min_records`, `volume_collapse`, `max_rejected_ratio`, PII detection and actions.
 - **M6. Alerting and observability:** 7 channels, alert rules and throttling, JSON logs, HTML report, OTel and OpenLineage, `due runs`.
 - **M7. Developer UX:** `init` (URL/curl/HAR/Postman/OpenAPI), `doctor`, `test`, `plan`, `preview`, `discover`, `query`, `diff`, `state`, `schedule`.
 - **M8. Local UI:** `due ui` with spec builder, live preview, integrity and PII, alerts, destination and schedule screens.
@@ -417,6 +417,18 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 
 **Clarification C4, 2026-11-28 (found in M4):** Avro output with zstd on Python < 3.14 needs `backports.zstd` (fastavro uses the stdlib `compression.zstd` from 3.14). It's now part of the `zstd` extra, and `due run` fails before any request if it's missing. Packaging only, not breaking.
 
+**M5 notes, 2026-11-28.**
+- **Run history:** `volume_collapse` takes its baseline from a short history of committed counts kept in each partition's state file (`internal.lake.history_runs_kept`, default 30). Reading old manifests would be slow on cloud lakes.
+- **Page totals:** `reconcile_total` compares pages, not records, when the paginator only reports `total_pages_path`.
+- **PII detection** works on values:
+  - A matching value gets `default_action`, and its field is flagged for the rest of the unit.
+  - Each newly flagged field raises one `pii.detected` event.
+  - Key and cursor fields are hashed rather than masked or dropped, so keys stay distinct.
+  - Hashing with an empty `pii.salt` raises `pii.unsalted`.
+- **Events:** they're recorded in the manifest and run summary and printed by the CLI. Alert delivery comes in M6.
+- **Found on real data:** NASA's image URLs (`…/nasa-logo@2x.png`) looked like email addresses and were hashed. Email detection now skips hits inside URLs and "domains" that are file extensions (`skip_in_urls`, `not_tlds` in defaults.yaml).
+- **Real detections are correct:** GitHub issue bodies do contain plain email addresses.
+
 **GCS end-to-end test, 2026-11-28 (temporary bucket, deleted afterwards).**
 - **Ran:** ECB, the SOAP calculator and USGS as Parquet with zstd. That covered window replacement, the lookback overlap skip, all six crash points on full-refresh and incremental streams, backfill, state and prune.
 - **Verified independently** (gcloud and pyarrow): exactly one readable attempt per window, matching its pointer; empty staging; zero duplicate records across 9,570 rows.
@@ -464,4 +476,4 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 1. Rotate the leaked Slack webhook (D1).
 2. Create the new `due` GitHub repo (empty for now).
 3. ~~Design review~~ ✅ approved 2026-11-27, spec v1 frozen.
-4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅ · ~~M3 (sources, pagination, decoders, `due preview`)~~ ✅. ~~local NDJSON sink + `due run`~~ ✅. **Release 0.1 is feature-complete** (local `file://` lake). ~~M4 (cloud storage via fsspec, Parquet/CSV/Avro, delete detection, resume, `matrix_from`, retention, backfill, retry, crash suite)~~ ✅. **Release 0.3 is published as `due-extractor` 0.3.1** (it includes 0.1; `v0.3.0` was tagged but never published). **Next: M5** (integrity checks and PII) → release 0.5.
+4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅ · ~~M3 (sources, pagination, decoders, `due preview`)~~ ✅. ~~local NDJSON sink + `due run`~~ ✅. **Release 0.1 is feature-complete** (local `file://` lake). ~~M4 (cloud storage via fsspec, Parquet/CSV/Avro, delete detection, resume, `matrix_from`, retention, backfill, retry, crash suite)~~ ✅. **Release 0.3 is published as `due-extractor` 0.3.1** (it includes 0.1; `v0.3.0` was tagged but never published). ~~M5 (integrity checks and PII)~~ ✅. **Next: M6** (alerting and observability), which completes release 0.5.

@@ -184,7 +184,8 @@ def test_int_cursor_watermark_is_max_seen(make_project: Any) -> None:
 
 def test_rejects_dedup_and_pii(make_project: Any) -> None:
     root = make_project(PROJECT, {"demo.yaml": source(
-        INCR + "\npii: { fields: { user.email: hash, card: mask, secret: drop, note: allow } }")})  # fmt: skip
+        INCR + "\npii: { fields: { user.email: hash, card: mask, secret: drop, note: allow } }"
+        "\nintegrity: { max_rejected_ratio: { value: 0.9 } }")})  # fmt: skip
     rows = [
         {"id": 1, "updated": "2026-11-28T05:00:00Z", "user": {"email": "a@b.co"}, "card": "4111111111111111",
          "secret": "s", "note": "n"},

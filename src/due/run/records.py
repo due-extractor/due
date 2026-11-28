@@ -12,9 +12,10 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
 
+from due.integrity.pii import PiiGuard
+from due.integrity.pii import PiiPolicy as PiiPolicy  # re-exported for callers of the 0.3 API
 from due.sources.window import Window
 from due.spec import models as m
-from due.spec.loader import builtin_defaults
 from due.spec.templating import _as_datetime
 
 MISSING = object()
@@ -81,36 +82,6 @@ def record_key(record: Mapping[str, Any], primary_key: Sequence[str] | None) -> 
 # ---------------------------------------------------------------- PII (explicit field actions)
 
 
-@dataclass(frozen=True)
-class PiiPolicy:
-    fields: Mapping[str, str]
-    salt: str
-
-    def apply(self, record: dict[str, Any]) -> dict[str, Any]:
-        if not self.fields:
-            return record
-        settings = builtin_defaults()["internal"]["pii"]
-        keep, char = int(settings["mask_keep_last"]), str(settings["mask_char"])
-        for path, action in self.fields.items():
-            parent, _, leaf = path.rpartition(".")
-            holder = get_path(record, parent) if parent else record
-            if not isinstance(holder, dict) or leaf not in holder or action == "allow":
-                continue
-            value = holder[leaf]
-            if action == "drop":
-                del holder[leaf]
-            elif value is None:
-                continue
-            elif action == "hash":
-                holder[leaf] = hashlib.sha256((self.salt + str(value)).encode("utf-8")).hexdigest()
-            elif action == "mask":
-                text = str(value)
-                holder[leaf] = (
-                    char * max(len(text) - keep, 0) + text[-keep:] if len(text) > keep else char * len(text)
-                )
-        return record
-
-
 # ---------------------------------------------------------------- metadata columns
 
 
@@ -140,5 +111,21 @@ class RecordContext:
         return {k: v for k, v in record.items() if not k.startswith(self.prefix)}
 
 
-def stream_pii(stream: m.Stream, salt: str) -> PiiPolicy:
-    return PiiPolicy(dict(stream.pii.fields), salt)
+def stream_pii(stream: m.Stream, salt: str, project_pii: m.ProjectPii | None = None) -> PiiGuard:
+    """Explicit rules plus the stream's detectors (`inherit` = the project's list)."""
+    detect = stream.pii.detect
+    if detect == "inherit":
+        detectors: tuple[str, ...] = tuple(project_pii.detect) if project_pii else ()
+    elif detect == "none":
+        detectors = ()
+    else:
+        detectors = tuple(detect)
+    keys = set(stream.primary_key or [])
+    if stream.incremental is not None:
+        keys.add(stream.incremental.cursor_field)
+    return PiiGuard(
+        PiiPolicy(dict(stream.pii.fields), salt),
+        detectors,
+        project_pii.default_action if project_pii else "hash",
+        frozenset(keys),
+    )
