@@ -92,7 +92,7 @@ plugins = ["pydantic.mypy"]
 warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
-module = ["jmespath.*", "keyring.*", "boto3.*", "google.*", "azure.*", "openpyxl.*", "pyarrow.*", "lxml.*", "defusedxml.*"]
+module = ["jmespath.*", "keyring.*", "boto3.*", "google.*", "azure.*", "openpyxl.*", "pyarrow.*", "lxml.*", "defusedxml.*", "zstandard.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

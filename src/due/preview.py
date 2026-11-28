@@ -13,6 +13,7 @@ import httpx
 
 from due.errors import ConfigError, Issue
 from due.http.client import HttpClient
+from due.http.limits import LimitTracker
 from due.secrets import SecretResolver
 from due.sources import StreamExtractor
 from due.sources.window import Window, initial_window, partition_slug, partitions
@@ -84,6 +85,7 @@ async def _collect(
 
     async with HttpClient(src.spec, resolver=resolver, engine=engine, vars=project.project.vars,
                           project_root=project.root, transport=transport) as client:  # fmt: skip
+        client.limits = LimitTracker(stream.limits, client.clock)  # stream-level limits apply to previews too
         extractor = StreamExtractor(stream_name, stream, client, vars=project.project.vars, root=project.root)
         if stream.parent is not None and depth == 0:
             parents = await _collect(

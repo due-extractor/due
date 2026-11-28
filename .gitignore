@@ -18,7 +18,7 @@ build/
 !.env.example
 
 # DUE runtime output from local runs
-lake/
+/lake/
 connectors/lake/
 
 # Legacy bk-pipeline code + its old git history (contains a leaked webhook). Local reference only.

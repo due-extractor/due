@@ -23,7 +23,7 @@ streams:
       cursor_field: updated_at
       cursor_type: iso8601
       param: since
-      start: 2026-01-01T00:00:00Z
+      start: "{{ today() - days(7) }}"   # rolling: anonymous access allows only 60 requests/hour
       lookback: 1h
     matrix: { repo: [python/cpython, pandas-dev/pandas] }   # repo lands as _due_partition
     pii: { fields: { user.email: hash } }

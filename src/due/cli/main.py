@@ -242,6 +242,98 @@ def _cell(value: Any) -> str:
     return str(value)
 
 
+# ---------------------------------------------------------------- run
+
+
+_STATUS_STYLE = {"committed": "green", "up_to_date": "dim", "planned": "cyan", "skipped": "yellow",
+                 "failed": "red", "limit": "yellow"}  # fmt: skip
+
+
+@app.command("run")
+def run_cmd(
+    selection: Annotated[
+        list[str] | None,
+        typer.Argument(help="Sources or streams, e.g. 'github' or 'github.issues' (default: all)."),
+    ] = None,
+    project: ProjectOpt = Path(),
+    profile: ProfileOpt = None,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Plan units and windows; fetch nothing.")
+    ] = False,
+) -> None:
+    """Extract streams into the lake (release 0.1: local file:// lakes, NDJSON)."""
+    import asyncio
+
+    from due.run.runner import run_project
+
+    loaded = load_project(project, profile)
+    result = asyncio.run(run_project(loaded, selection, dry_run=dry_run))
+    for warning in result.warnings:
+        out.print(f"[yellow]warning[/yellow] {escape(warning)}")
+    table = Table(
+        pad_edge=False, title=f"run {result.run_id}" + (" (dry run)" if dry_run else ""), title_justify="left"
+    )
+    for col in (
+        "stream",
+        "partition",
+        "window",
+        "status",
+        "written",
+        "ins/upd",
+        "skipped",
+        "rejected",
+        "pages",
+    ):
+        table.add_column(col, overflow="fold")
+    for u in result.units:
+        c = u.counts
+        style = _STATUS_STYLE.get(u.status, "")
+        status = f"[{style}]{u.status}[/{style}]" + (" ↺" if u.superseded else "")
+        table.add_row(
+            escape(f"{u.source}.{u.stream}"), escape(u.partition or ""), escape(u.window), status,
+            str(c.get("written", "")), f"{c['inserted']}/{c['updated']}" if c else "",
+            str(c.get("skipped_overlap", 0) + c.get("deduped", 0)) if c else "",
+            str(c.get("rejected", "")), str(c.get("pages", "")),
+        )  # fmt: skip
+    table.caption = f"lake: {result.lake} · ↺ = replaced the window's previous attempt"
+    out.print(table)
+    for u in result.units:
+        if u.error:
+            err.print(f"[red]{escape(u.source)}.{escape(u.stream)}[/red]: {escape(u.error)}")
+    raise typer.Exit(result.exit_code)
+
+
+@app.command("unlock")
+def unlock_cmd(
+    selection: Annotated[str, typer.Argument(help="Stream whose lock to release, as 'source.stream'.")],
+    project: ProjectOpt = Path(),
+    profile: ProfileOpt = None,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Do not ask for confirmation.")] = False,
+) -> None:
+    """Force-release a stream's lock left by a crashed or killed run (ADR-006)."""
+    from due.lake.layout import StreamLayout
+    from due.lake.store import LocalStore, lake_root
+
+    loaded = load_project(project, profile)
+    src_name, _, stream_name = selection.partition(".")
+    if src_name not in loaded.sources or stream_name not in loaded.sources[src_name].streams:
+        raise ConfigError_(f"unknown stream '{selection}'")
+    store = LocalStore(lake_root(loaded.project.destination.url, loaded.root))
+    path = StreamLayout(src_name, stream_name).lock
+    holder, _ = store.read_json(path)
+    if holder is None:
+        out.print(f"{escape(selection)} is not locked")
+        return
+    out.print(
+        f"lock held by run {holder.get('run_id')} on {holder.get('owner')}, "
+        f"expires {holder.get('expires_at')}"
+    )
+    if not yes and not typer.confirm("Release it? Only do this if that run is no longer running"):
+        raise typer.Exit(ExitCode.FAILED)
+    store.delete(path)
+    out.print(f"[green]✔[/green] released the lock on {escape(selection)}")
+
+
 # ---------------------------------------------------------------- spec fields / schema
 
 

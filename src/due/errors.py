@@ -150,3 +150,14 @@ class PaginationLoop(DueError):
 
 class SourceError(DueError):
     """A source-level failure (e.g. GraphQL errors, a report that failed or timed out)."""
+
+
+# ---------------------------------------------------------------- lake / run (0.1)
+
+
+class LockHeld(DueError):
+    """Another run holds this stream's lock (mode: skip) or it was not released in time (mode: wait)."""
+
+
+class CommitConflict(DueError):
+    """A conditional write lost a race: another writer committed first. Nothing was committed here."""

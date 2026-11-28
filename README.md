@@ -28,7 +28,17 @@
 - **Also:** matrix partitions and incremental windows.
 - **`due preview source.stream`** fetches real records without writing anything.
 
-17 example connectors on real public APIs are in [connectors/](connectors/). Next: the local NDJSON sink and `due run`, which complete release 0.1.
+17 example connectors on real public APIs are in [connectors/](connectors/).
+
+**Release 0.1 is feature-complete:** `due run` extracts streams into a local lake (`file://`, NDJSON, gzip).
+- **Commit protocol:** a failed run leaves nothing readable, a rerun replaces its window, and state never runs ahead of the data.
+- **Duplicate check across overlapping windows.**
+- **Lease locks,** plus `due unlock` for crashed runs.
+- **`_rejected/`** for records without a key or cursor.
+- **Explicit PII field actions** (hash, mask, drop).
+- **A `_due_*` metadata column on every record.**
+
+Not yet in 0.1: cloud storage, Parquet/CSV/Avro, delete detection, `matrix_from` (0.3); PII auto-detection, integrity checks, alerts (0.5).
 
 ## Try it
 ```powershell
@@ -38,6 +48,8 @@ uv run due config show usgs.earthquakes -C connectors -p cloud
 uv run due spec fields source.auth --mandatory
 uv run due preview wikipedia.recent_changes -C connectors -n 10
 uv run due preview github.issues -C connectors --partition repo=pandas-dev/pandas
+uv run due run ecb usgs -C connectors          # lands in connectors/lake/ (git-ignored)
+uv run due run usgs -C connectors              # re-run: only the lookback overlap, unchanged records skipped
 ```
 
 ## Develop

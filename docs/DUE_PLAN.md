@@ -358,7 +358,7 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 
 | Release | Contains | Usable for |
 |---|---|---|
-| **0.1** | M1–M3 + a minimal local sink (NDJSON, commit protocol) | Extracting any supported API to local disk from YAML |
+| **0.1** ✅ built 2026-11-28 (not yet tagged or published) | M1–M3 + a minimal local sink (NDJSON, commit protocol) | Extracting any supported API to local disk from YAML |
 | **0.3** | M4: S3/GCS/ADLS, all formats, CDC, rerun guarantees G1–G7, locking, retention, `due retry` | Production-safe incremental loads to a cloud lake |
 | **0.5** | M5 + M6: integrity checks, PII, alerting, HTML report | Trusted, monitored extraction |
 | **0.7** | M7: `init`, `doctor`, `test`, `plan`, `preview`, `query`, `diff`, `schedule` | Fast setup and easy maintenance |
@@ -439,4 +439,4 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 1. Rotate the leaked Slack webhook (D1).
 2. Create the new `due` GitHub repo (empty for now).
 3. ~~Design review~~ ✅ approved 2026-11-27, spec v1 frozen.
-4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅ · ~~M3 (sources, pagination, decoders, `due preview`)~~ ✅. **Next: the minimal local NDJSON sink + `due run`**, which completes release 0.1.
+4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅ · ~~M3 (sources, pagination, decoders, `due preview`)~~ ✅. ~~local NDJSON sink + `due run`~~ ✅. **Release 0.1 is feature-complete** (local `file://` lake). Not yet tagged or published. **Next: M4** (cloud storage via fsspec, Parquet/CSV/Avro, delete detection, resume, `matrix_from`, retention) → release 0.3.

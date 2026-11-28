@@ -175,3 +175,11 @@ internal:
     preview_column_width: 40           # max characters per preview table cell
     sniff_bytes: 64                    # bytes inspected when guessing a payload's format
     error_list_items: 10               # items listed in error messages (e.g. zip members)
+  lake:
+    lock_poll_interval: 5s           # how often a waiting run re-checks a held lock
+    key_hash_chars: 16               # hex characters of the content hash kept in the lookback key index
+    part_digits: 5                   # part-00000.ndjson.gz
+    state_windows_kept: 200          # recent windows remembered per partition (older ones live in pointers)
+  pii:
+    mask_keep_last: 4                # `mask` keeps this many trailing characters, e.g. ****1234
+    mask_char: "*"
