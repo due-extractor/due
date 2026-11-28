@@ -20,7 +20,7 @@ from due.http import FakeClock
 from due.lake.layout import StreamLayout
 from due.lake.store import FsspecStore, LocalStore, Store, open_store
 from due.run.prune import prune
-from due.run.runner import FaultInjected, RunResult, read_records, run_project
+from due.run.runner import FaultInjected, RunResult, project_store, read_records, run_project
 from due.sources.window import Window
 from due.spec import models as m
 from due.spec.loader import load_project
@@ -373,3 +373,82 @@ def test_avro_zstd_needs_the_zstd_backport_before_python_314(monkeypatch: pytest
     dest: Any = SimpleNamespace(format="avro", compression="zstd")
     with pytest.raises(MissingExtra, match="zstd"):
         writer_mod.check_destination(dest)
+
+
+# ---------------------------------------------------------------- destination placeholders and overrides
+
+
+def _run_env(root: Path, env: dict[str, str], body: list[Any]) -> RunResult:
+    project = load_project(root, env=env)
+    api = httpx.MockTransport(lambda r: httpx.Response(200, json=body))
+    return asyncio.run(run_project(project, env=env, transport=api, clock=FakeClock(), now=T0))
+
+
+def test_destination_placeholders_are_resolved(make_project: Any) -> None:
+    bucket = f"ph-{uuid.uuid4().hex}"
+    yaml = project_yaml("memory://${LAKE_BUCKET}/raw").replace(
+        "destination: { url: 'memory://${LAKE_BUCKET}/raw' }",
+        "destination: { url: 'memory://${LAKE_BUCKET}/raw', storage_options: { tag: '${LAKE_TAG}' } }",
+    )
+    root = make_project(yaml, {"demo.yaml": source("request: { path: /x }\nprimary_key: id")})
+    env = {"LAKE_BUCKET": bucket, "LAKE_TAG": "t-1"}
+    result = _run_env(root, env, [{"id": 1}])
+    assert result.units[0].status == "committed" and result.lake == f"memory://{bucket}/raw"
+    s = project_store(load_project(root, env=env), env=env)
+    assert isinstance(s, FsspecStore) and s.fs.storage_options.get("tag") == "t-1"
+    assert len(rows(s)) == 1
+
+
+def test_storage_open_errors_are_readable_and_redacted(
+    make_project: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import fsspec
+
+    from due.errors import StorageError
+
+    yaml = project_yaml("memory://b/raw").replace(
+        "destination: { url: 'memory://b/raw' }",
+        "destination: { url: 'memory://b/raw', storage_options: { token: '${LAKE_TOKEN}' } }",
+    )
+    root = make_project(yaml, {"demo.yaml": source("request: { path: /x }\nprimary_key: id")})
+
+    def refuse(protocol: str, **options: Any) -> Any:
+        raise ValueError(f"token {options['token']} is not valid")
+
+    monkeypatch.setattr(fsspec, "filesystem", refuse)
+    env = {"LAKE_TOKEN": "sekret-value-123"}
+    with pytest.raises(StorageError) as caught:
+        project_store(load_project(root, env=env), env=env)
+    assert "could not open the memory:// lake" in str(caught.value)
+    assert "sekret-value-123" not in str(caught.value)
+
+
+def test_stream_level_destination_url_is_honoured(make_project: Any) -> None:
+    main, other = f"memory://main-{uuid.uuid4().hex}", f"memory://other-{uuid.uuid4().hex}"
+    body = f"request: {{ path: /x }}\nprimary_key: id\ndestination: {{ url: '{other}' }}"
+    root = make_project(project_yaml(main), {"demo.yaml": source(body)})
+    result = _run_env(root, {}, [{"id": 1}, {"id": 2}])
+    assert result.units[0].status == "committed"
+    assert len(rows(FsspecStore(other))) == 2  # the stream's own lake
+    assert FsspecStore(main).list_files(f"{L.base}/data") == []
+    assert len(FsspecStore(main).list_dir("_due/runs")) == 1  # run summaries stay with the project
+
+
+def test_backfill_inside_a_stored_window_lands_no_duplicates(make_project: Any) -> None:
+    """Found on real GCS: a backfill over a range an earlier, wider window already stored (G2)."""
+    root = make_project(project_yaml(), {"demo.yaml": source(INCR)})
+    clock = FakeClock()
+    a, b = {"id": 1, "t": "2026-11-28T01:30:00Z", "v": "a"}, {"id": 2, "t": "2026-11-28T04:00:00Z"}
+    first = run(root, lambda r: httpx.Response(200, json=[a, b]), clock, now=T0)  # window 00:00 → 06:00
+    assert first.units[0].counts["written"] == 2
+    windows = {("demo", "items"): [Window(datetime(2026, 11, 28, 1, tzinfo=UTC), datetime(2026, 11, 28, 3, tzinfo=UTC), "explicit")]}  # fmt: skip
+    c, a2 = {"id": 3, "t": "2026-11-28T02:00:00Z"}, {**a, "v": "a2"}
+    back = run(root, lambda r: httpx.Response(200, json=[a, c]), clock, now=T0, windows=windows)
+    assert back.units[0].counts["skipped_overlap"] == 1 and back.units[0].counts["written"] == 1
+    s = store_of(root)
+    assert sorted(r["id"] for r in rows(s)) == [1, 2, 3]  # a is not landed twice
+    again = run(root, lambda r: httpx.Response(200, json=[a2, c]), clock, now=T0, windows=windows)
+    unit = again.units[0]  # replaces its own window: c is re-landed (R1-01), a2 is a real change
+    assert unit.superseded == back.units[0].attempt and unit.counts["written"] == 2
+    ops = {(r["id"], r.get("v")): r["_due_op"] for r in rows(s)}
+    assert ops == {(1, "a"): "insert", (2, None): "insert", (1, "a2"): "update", (3, None): "insert"}

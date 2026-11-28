@@ -7,6 +7,7 @@ Removes, per stream: superseded attempts in `_due/trash/` (and their manifests) 
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
@@ -39,13 +40,17 @@ def prune(
     *,
     now: datetime | None = None,
     dry_run: bool = False,
+    stream_store: Callable[[StreamLayout], Store] | None = None,
 ) -> PruneReport:
+    """`store` holds the run summaries; `stream_store` gives each stream's own lake (default: `store`)."""
     now = now or datetime.now(UTC)
     report = PruneReport()
     if retention.keep_days is None and retention.keep_runs is None:
         return report
     cutoff = now - timedelta(days=retention.keep_days) if retention.keep_days is not None else None
+    runs_store = store
     for layout in streams:
+        store = stream_store(layout) if stream_store else runs_store
         live = _current_attempts(store, layout)
         report.kept_current += len(live)
         by_window: dict[str, list[tuple[str, str]]] = {}
@@ -67,11 +72,11 @@ def prune(
                         store.remove_tree(layout.trash(attempt))
                         store.delete(layout.manifest(attempt))
     if cutoff is not None:
-        for name in store.list_dir("_due/runs"):
-            summary, _ = store.read_json(f"_due/runs/{name}")
+        for name in runs_store.list_dir("_due/runs"):
+            summary, _ = runs_store.read_json(f"_due/runs/{name}")
             finished = str((summary or {}).get("finished_at") or "")
             if finished and datetime.fromisoformat(finished) < cutoff:
                 report.removed_runs.append(name.removesuffix(".json"))
                 if not dry_run:
-                    store.delete(f"_due/runs/{name}")
+                    runs_store.delete(f"_due/runs/{name}")
     return report

@@ -22,7 +22,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from due.errors import CommitConflict, ConfigError, Issue, MissingExtra
+from due.errors import CommitConflict, ConfigError, Issue, MissingExtra, StorageError
 
 ABSENT = ""  # version of a missing object
 _JSON_INDENT = 2  # due: allow-literal — formatting of metadata files
@@ -191,6 +191,8 @@ class FsspecStore(Store):
         except ImportError as exc:
             extra = _EXTRAS.get(protocol, protocol)
             raise MissingExtra(extra, f"{protocol}:// lakes") from exc
+        except Exception as exc:  # backend-specific: bad credentials, unknown options, ...
+            raise StorageError(f"could not open the {protocol}:// lake: {exc}") from exc
         self.protocol = protocol
         self.url = url.rstrip("/")
         self.base = url.split("://", 1)[1].rstrip("/")

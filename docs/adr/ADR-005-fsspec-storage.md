@@ -27,4 +27,5 @@ v1 must support local disk, S3, GCS and ADLS Gen2. A separate code path per clou
 - `create_exclusive`, which the lease lock relies on, is truly conditional on local disk (`O_EXCL`) and on S3 (`If-None-Match: *`).
 - On GCS and ADLS, 0.3 falls back to check-then-write. That's safe when one runner per stream holds the lock at a time (the normal scheduled setup), but not for two hosts racing for the same stream. Native `ifGenerationMatch=0` (GCS) and `If-None-Match` (ADLS) are tracked for 0.5.
 - Publishing on object stores is copy + delete, not an atomic rename. That's acceptable because readers follow the pointer, which flips only after publishing has finished (ADR-002). Crash recovery rolls back an attempt that published but never flipped the pointer.
-- Tests run every backend path on `memory://`. The real-bucket e2e tier hasn't run yet.
+- Tests run every backend path on `memory://`.
+- A real GCS bucket was tested end to end on 2026-11-28, with gcsfs and a session token passed as `storage_options.token: ${…}`. That covered runs, reruns, crashes at every commit step, backfill and prune. S3 and ADLS haven't been run against real buckets yet.

@@ -159,5 +159,9 @@ class LockHeld(DueError):
     """Another run holds this stream's lock (mode: skip) or it was not released in time (mode: wait)."""
 
 
+class StorageError(DueError):
+    """The lake's storage backend could not be opened or used (credentials, bucket, network)."""
+
+
 class CommitConflict(DueError):
     """A conditional write lost a race: another writer committed first. Nothing was committed here."""

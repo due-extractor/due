@@ -342,7 +342,7 @@ All APIs below responded on 2026-11-27.
   - `due validate`
 - **M2. HTTP core** ✅ (2026-11-27): async client, auth and request chaining, rate limiter, retry, circuit breaker, ETag, proxy/CA/mTLS, safety limits. Chaos tests against httpbin.
 - **M3. Sources and pagination** ✅ (2026-11-28; report-poll is unit-tested only, since no free public report API exists): the 7 paginators; REST, GraphQL, SOAP, file, child and report-poll sources; decoders (JSON, XML, CSV, Excel, Parquet, archives); selectors; matrix runs.
-- **M4. Processing and lake** ✅ (2026-11-28; cloud backends are tested on fsspec `memory://`, and a real-bucket e2e run is still to do):
+- **M4. Processing and lake** ✅ (2026-11-28; e2e-tested on a real GCS bucket, while S3 and ADLS are tested on fsspec `memory://` only):
   - dedup, typed CDC, lookback, backfill
   - fsspec sink (local, S3, GCS, ADLS) writing NDJSON, CSV, Parquet and Avro
   - commit protocol, `_current` pointers and supersede, manifests, in-lake state, `_rejected/`
@@ -358,8 +358,8 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 
 | Release | Contains | Usable for |
 |---|---|---|
-| **0.1** ✅ built 2026-11-28 (not yet tagged or published) | M1–M3 + a minimal local sink (NDJSON, commit protocol) | Extracting any supported API to local disk from YAML |
-| **0.3** ✅ built 2026-11-28 (not yet tagged or published) | M4: S3/GCS/ADLS, all formats, CDC, rerun guarantees G1–G7, locking, retention, `due retry` | Production-safe incremental loads to a cloud lake |
+| **0.1** ✅ built 2026-11-28 (never tagged separately; included in 0.3) | M1–M3 + a minimal local sink (NDJSON, commit protocol) | Extracting any supported API to local disk from YAML |
+| **0.3** ✅ tagged `v0.3.0` 2026-11-28 (not yet on PyPI) | M4: S3/GCS/ADLS, all formats, CDC, rerun guarantees G1–G7, locking, retention, `due retry` | Production-safe incremental loads to a cloud lake |
 | **0.5** | M5 + M6: integrity checks, PII, alerting, HTML report | Trusted, monitored extraction |
 | **0.7** | M7: `init`, `doctor`, `test`, `plan`, `preview`, `query`, `diff`, `schedule` | Fast setup and easy maintenance |
 | **0.9** | M8: `due ui` | No-code users; v1 feature-complete beta |
@@ -411,6 +411,19 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 
 **Clarification C4, 2026-11-28 (found in M4):** Avro output with zstd on Python < 3.14 needs `backports.zstd` (fastavro uses the stdlib `compression.zstd` from 3.14). It's now part of the `zstd` extra, and `due run` fails before any request if it's missing. Packaging only, not breaking.
 
+**GCS end-to-end test, 2026-11-28 (temporary bucket, deleted afterwards).**
+- **Ran:** ECB, the SOAP calculator and USGS as Parquet with zstd. That covered window replacement, the lookback overlap skip, all six crash points on full-refresh and incremental streams, backfill, state and prune.
+- **Verified independently** (gcloud and pyarrow): exactly one readable attempt per window, matching its pointer; empty staging; zero duplicate records across 9,570 rows.
+- **It found three bugs, fixed before tagging 0.3:**
+
+**Fix F2, 2026-11-28 (found on GCS):**
+- `${}` placeholders in `destination.url` and `storage_options` were never resolved. Only literal URLs worked.
+- A stream- or source-level `destination.url` override was silently ignored.
+- Backend errors surfaced as a traceback.
+- Now each stream's lake opens from its own resolved destination, and errors become a readable `StorageError` with secrets redacted.
+
+**Fix F3, 2026-11-28 (found on GCS):** `due backfill` over a range already stored by an earlier, differently shaped window re-landed every unchanged record (444 duplicates in the test). Backfills now also check the overlapping stored windows (LLD §4.4). Approved by the user 2026-11-28.
+
 **Fix F1, 2026-11-28 (found in M4 by the crash suite):** a crash between publish and the pointer flip left published but unreferenced data readable, so the next run duplicated the window. Recovery now rolls such an attempt back: it removes the published files and moves a superseded attempt back from trash. A crash after the pointer flip finishes the commit's bookkeeping instead. Each attempt leaves a `_attempt.json` marker in staging so recovery always finds it.
 
 **Clarification C3, 2026-11-28 (found in M4):** `decode.format` also accepts `avro` (auto-detected by magic bytes), and zstd-compressed payloads are unwrapped automatically, so DUE can read its own Avro/zstd output (child streams, `matrix_from`). Additive, not breaking.
@@ -445,4 +458,4 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 1. Rotate the leaked Slack webhook (D1).
 2. Create the new `due` GitHub repo (empty for now).
 3. ~~Design review~~ ✅ approved 2026-11-27, spec v1 frozen.
-4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅ · ~~M3 (sources, pagination, decoders, `due preview`)~~ ✅. ~~local NDJSON sink + `due run`~~ ✅. **Release 0.1 is feature-complete** (local `file://` lake). ~~M4 (cloud storage via fsspec, Parquet/CSV/Avro, delete detection, resume, `matrix_from`, retention, backfill, retry, crash suite)~~ ✅. **Release 0.3 is feature-complete.** Neither release is tagged or published yet. **Next: M5** (integrity checks and PII) → release 0.5.
+4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅ · ~~M3 (sources, pagination, decoders, `due preview`)~~ ✅. ~~local NDJSON sink + `due run`~~ ✅. **Release 0.1 is feature-complete** (local `file://` lake). ~~M4 (cloud storage via fsspec, Parquet/CSV/Avro, delete detection, resume, `matrix_from`, retention, backfill, retry, crash suite)~~ ✅. **Release 0.3 is tagged `v0.3.0`** (it includes 0.1). It's not on PyPI yet. **Next: M5** (integrity checks and PII) → release 0.5.

@@ -27,6 +27,8 @@ class KeyIndex:
     rows: list[dict[str, object]] = field(default_factory=list)
     _earlier: dict[str, str] = field(default_factory=dict)
     landed: dict[str, tuple[str, object]] = field(default_factory=dict)
+    _stored: set[str] = field(default_factory=set)
+    _stored_keys: set[str] = field(default_factory=set)
 
     @classmethod
     def load(cls, store: Store, path: str, seq: int) -> KeyIndex:
@@ -39,11 +41,19 @@ class KeyIndex:
                 index._earlier[str(row["k"])] = str(row["h"])
         return index
 
+    def add_stored(self, key: str | None, digest: str) -> None:
+        """A record already in the lake (backfills, LLD §4.4): an identical one is skipped, not re-landed."""
+        self._stored.add(digest)
+        if key is not None:
+            self._stored_keys.add(key)
+
     def classify(self, key: str, digest: str) -> Op:
         """`digest` must be truncated like the stored prefixes (internal.lake.key_hash_chars)."""
+        if digest in self._stored:
+            return "skip"
         previous = self._earlier.get(key)
         if previous is None:
-            return "insert"
+            return "update" if key in self._stored_keys else "insert"
         return "skip" if previous == digest else "update"
 
     def remember(self, key: str, digest: str, cursor: object) -> None:

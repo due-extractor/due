@@ -230,7 +230,12 @@ recovery on next run (under lock):
   - hash differs: `update`
   - hash equal: `skip` (an exact duplicate from the overlap)
 - **Memory:** the index is loaded into memory up to `keyindex_memory_rows` (default 500k), and into a temp SQLite file beyond that, which keeps NFR2. Above `keyindex_max_rows` (default 20M), DUE warns and recommends a smaller lookback.
-- **Backfills of old windows** whose neighbouring index entries have already been pruned skip the overlap check, so exact duplicates are possible at window edges. The `latest` view still resolves correctly. This is documented.
+- **Backfills (`due backfill`) also check the lake itself** (changed 2026-11-28, Fix F3).
+  - The lookback index only covers the recent overlap, so before extracting, a backfill window loads the `_due_hash` of every record in the other *current* windows it overlaps.
+  - It excludes its own window (R1-01) and snapshot windows.
+  - A record identical to a stored one is skipped. A known key with new content is landed as `update`.
+  - A backfill therefore never re-lands data that's already in the lake (G2).
+  - Cost: one read of the overlapping windows per backfill unit.
 - **The index applies only to incremental streams.** Full-refresh windows always land complete snapshots (R1-05).
 
 ### 4.5 Delete detection (R1-06)

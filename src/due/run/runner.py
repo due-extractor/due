@@ -24,7 +24,7 @@ import httpx
 
 from due import __version__
 from due.decode import DecodeInput, decode_records
-from due.errors import ConfigError, DueError, Issue, LimitExceeded, LockHeld
+from due.errors import ConfigError, DueError, Issue, LimitExceeded, LockHeld, StorageError
 from due.http.client import HttpClient
 from due.http.clock import Clock
 from due.http.limits import LimitTracker
@@ -384,6 +384,8 @@ class UnitRunner:
         )
         inc = stream.incremental
         index = KeyIndex.load(self.store, L.keys(unit.partition), unit.seq) if inc else None
+        if index is not None and unit.kind == "explicit":
+            self._index_stored_overlap(index, unit)
         cursor_kind = "int" if inc and inc.cursor_type == "int" else "iso8601"
         work = _Work(
             counts={**dict.fromkeys(_COUNTS, 0), **cp.get("counts", {})},
@@ -496,6 +498,37 @@ class UnitRunner:
         writer.write(record)
         counts["written"] += 1
         counts["inserted" if op == "insert" else "updated"] += 1
+
+    def _index_stored_overlap(self, index: KeyIndex, unit: UnitPlan) -> None:
+        """Backfill (G2): records already stored by OTHER current windows overlapping this one are skipped.
+
+        The lookback index only covers the recent overlap, so an old range is checked against the lake.
+        The window being replaced is excluded (R1-01), and so are snapshot (tombstone-only) windows.
+        """
+        L, s, p = self.layout, self.store, self.stream.destination.metadata_prefix
+        lo, hi = normalise(unit.window.start), normalise(unit.window.end)
+        pointers_dir = L.pointers_dir(unit.partition)
+        files: list[str] = []
+        for name in s.list_dir(pointers_dir):
+            pointer, _ = s.read_json(f"{pointers_dir}/{name}")
+            if not isinstance(pointer, dict) or pointer.get("window") == unit.window_id:
+                continue
+            manifest, _ = s.read_json(L.manifest(str(pointer["attempt"])))
+            win = (manifest or {}).get("window") or {}
+            if win.get("kind") == "snapshot" or win.get("start") is None or win.get("end") is None:
+                continue
+            try:
+                overlaps = bool(win["start"] < hi and win["end"] > lo)
+            except TypeError:  # cursor kinds differ: be safe and check it
+                overlaps = True
+            if overlaps:
+                files += [f for f in s.list_files(str(pointer["path"])) if "/part-" in f]
+        for record in read_records(s, files):
+            digest = record.get(f"{p}hash")
+            if record.get(f"{p}op") == "delete" or not digest:
+                continue
+            key = record_key(record, self.stream.primary_key)
+            index.add_stored(key if isinstance(key, str) else None, str(digest)[: self.hash_chars])
 
     def _mark(self, attempt: str) -> None:
         """A staging marker that survives publishing, so recovery always finds the attempt."""
@@ -718,9 +751,60 @@ def _select(project: LoadedProject, selection: Sequence[str] | None) -> dict[str
     return chosen
 
 
-def project_store(project: LoadedProject) -> Store:
-    dest = project.project.destination
-    return open_store(dest.url, project.root, dest.storage_options)
+def project_resolver(project: LoadedProject, env: Mapping[str, str] | None = None) -> SecretResolver:
+    return SecretResolver(
+        env=os.environ if env is None else env,
+        dotenv=project.root / ".env",
+        defaults=param_defaults(project.project.params),
+    )
+
+
+def _resolve_tree(value: Any, resolver: SecretResolver) -> Any:
+    if isinstance(value, str):
+        return resolver.resolve(value)
+    if isinstance(value, Mapping):
+        return {k: _resolve_tree(v, resolver) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_resolve_tree(v, resolver) for v in value]
+    return value
+
+
+class Lakes:
+    """Opens each stream's lake from its own resolved destination (`${}` in url and storage_options).
+
+    Streams whose destinations resolve to the same url and options share one Store.
+    """
+
+    def __init__(self, project: LoadedProject, resolver: SecretResolver) -> None:
+        self.project, self.resolver = project, resolver
+        self._open: dict[str, Store] = {}
+
+    def open(self, dest: m.Destination) -> Store:
+        url = self.resolver.resolve(dest.url)
+        options = _resolve_tree(dest.storage_options, self.resolver)
+        key = json.dumps([url, options], sort_keys=True, default=str)
+        if key not in self._open:
+            try:
+                self._open[key] = open_store(url, self.project.root, options)
+            except StorageError as exc:
+                raise StorageError(self.resolver.redact(str(exc))) from None
+        return self._open[key]
+
+    @property
+    def project_lake(self) -> Store:
+        """Where run summaries live: the project-level destination."""
+        return self.open(self.project.project.destination)
+
+    def for_stream(self, src: str, name: str) -> Store:
+        return self.open(self.project.sources[src].streams[name].spec.destination)
+
+
+def project_store(project: LoadedProject, env: Mapping[str, str] | None = None) -> Store:
+    return Lakes(project, project_resolver(project, env)).project_lake
+
+
+def stream_store(project: LoadedProject, src: str, name: str, env: Mapping[str, str] | None = None) -> Store:
+    return Lakes(project, project_resolver(project, env)).for_stream(src, name)
 
 
 RetryPlan = dict[tuple[str, str], list[tuple[dict[str, Any], Window]]]
@@ -765,17 +849,14 @@ async def run_project(
 ) -> RunResult:
     clock = clock or Clock()
     run_id = new_ulid(clock.wall())
-    store = project_store(project)
+    resolver = project_resolver(project, env)
+    lakes = Lakes(project, resolver)
+    store = lakes.project_lake
     retry = retry_plan(store, retry_of) if retry_of else None
     if retry is not None:
         selection = [f"{s}.{n}" for (s, n) in retry]
     chosen = _select(project, selection)
     result = RunResult(run_id, store.describe())
-    resolver = SecretResolver(
-        env=os.environ if env is None else env,
-        dotenv=project.root / ".env",
-        defaults=param_defaults(project.project.params),
-    )
     engine = TemplateEngine()
     now = now or datetime.now(UTC)
     salt = resolver.resolve(project.project.pii.salt) if project.project.pii.salt else ""
@@ -784,7 +865,7 @@ async def run_project(
             "PII auto-detection arrives in release 0.5; only explicitly listed pii.fields "
             "are protected in this run"
         )
-    ctx = _RunContext(project, store, result, run_id, now, engine, salt, clock, dry_run, windows, retry)
+    ctx = _RunContext(project, lakes, result, run_id, now, engine, salt, clock, dry_run, windows, retry)
     for src_name, names in chosen.items():
         src: EffectiveSource = project.sources[src_name]
         streams = {n: s.spec for n, s in src.streams.items()}
@@ -823,7 +904,7 @@ async def run_project(
 @dataclass
 class _RunContext:
     project: LoadedProject
-    store: Store
+    lakes: Lakes
     result: RunResult
     run_id: str
     now: datetime
@@ -851,8 +932,9 @@ class _RunContext:
     def _partition_options(self, src: str, stream: m.Stream) -> list[dict[str, Any]] | None:
         if stream.matrix_from is None:
             return None
+        feeder_store = self.lakes.for_stream(src, stream.matrix_from.stream)
         feeder = read_records(
-            self.store, committed_files(self.store, StreamLayout(src, stream.matrix_from.stream))
+            feeder_store, committed_files(feeder_store, StreamLayout(src, stream.matrix_from.stream))
         )
         fld = stream.matrix_from.field
         values = list(dict.fromkeys(r.get(fld) for r in feeder if r.get(fld) is not None))
@@ -867,10 +949,12 @@ class _RunContext:
             )
         return [{fld: v} for v in values]
 
-    def _plan(self, src: str, name: str, stream: m.Stream, layout: StreamLayout) -> list[UnitPlan]:
+    def _plan(
+        self, store: Store, src: str, name: str, stream: m.Stream, layout: StreamLayout
+    ) -> list[UnitPlan]:
         def plan(options: list[dict[str, Any]] | None, windows: list[Window] | None) -> list[UnitPlan]:
             return plan_stream(
-                self.store,
+                store,
                 layout,
                 stream,
                 now=self.now,
@@ -889,30 +973,32 @@ class _RunContext:
 
     async def run_stream(self, client: HttpClient, src: str, name: str, stream: m.Stream) -> None:
         layout = StreamLayout(src, name)
+        store = self.lakes.for_stream(src, name)
         lock_cfg = self.project.project.run.lock
         poll = parse_duration(builtin_defaults()["internal"]["lake"]["lock_poll_interval"])
-        lock = LeaseLock(self.store, layout.lock, self.run_id, lock_cfg.ttl, self.clock)
+        lock = LeaseLock(store, layout.lock, self.run_id, lock_cfg.ttl, self.clock)
         try:
             await lock.acquire(lock_cfg.mode, lock_cfg.wait_timeout, poll)
         except LockHeld as exc:
             self.result.units.append(UnitResult(src, name, None, "-", "skipped", error=str(exc)))
             return
         try:
-            notes, resumable = recover(self.store, layout)
+            notes, resumable = recover(store, layout)
             self.result.warnings += [f"{src}.{name}: {n}" for n in notes]
             try:
-                units = self._plan(src, name, stream, layout)
+                units = self._plan(store, src, name, stream, layout)
             except ConfigError as exc:
                 self.result.units.append(UnitResult(src, name, None, "-", "failed", error=exc.summary()))
                 return
-            self._adopt(units, resumable, stream, layout, f"{src}.{name}")
+            self._adopt(store, units, resumable, stream, layout, f"{src}.{name}")
             parents = None
             if stream.parent is not None:
+                parent_store = self.lakes.for_stream(src, stream.parent.stream)
                 parents = read_records(
-                    self.store, committed_files(self.store, StreamLayout(src, stream.parent.stream))
+                    parent_store, committed_files(parent_store, StreamLayout(src, stream.parent.stream))
                 )
             runner = UnitRunner(
-                store=self.store,
+                store=store,
                 layout=layout,
                 stream=stream,
                 client=client,
@@ -942,6 +1028,7 @@ class _RunContext:
 
     def _adopt(
         self,
+        store: Store,
         units: list[UnitPlan],
         resumable: dict[str, dict[str, Any]],
         stream: m.Stream,
@@ -961,8 +1048,8 @@ class _RunContext:
                     unit.resume = manifest
                     del resumable[attempt]
         for attempt in resumable:
-            self.store.delete(layout.manifest(attempt))
-            self.store.remove_tree(layout.staging(attempt))
+            store.delete(layout.manifest(attempt))
+            store.remove_tree(layout.staging(attempt))
             self.result.warnings.append(
                 f"{label}: discarded unfinished attempt {attempt} (window or spec changed)"
             )

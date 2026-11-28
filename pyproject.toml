@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "due"
-version = "0.1.0.dev0"
+version = "0.3.0"
 description = "DUE: Declarative Universal Extractor. Extract from any API into your data lake with no custom scripts."
 readme = "README.md"
 requires-python = ">=3.12"

@@ -368,13 +368,13 @@ def _render_run(result: Any, dry_run: bool) -> None:
 
 def _stream_store(selection: str, project: Path, profile: str | None) -> tuple[Any, Any, Any]:
     from due.lake.layout import StreamLayout
-    from due.run.runner import project_store
+    from due.run.runner import stream_store
 
     loaded = load_project(project, profile)
     src_name, _, stream_name = selection.partition(".")
     if src_name not in loaded.sources or stream_name not in loaded.sources[src_name].streams:
         raise ConfigError_(f"unknown stream '{selection}'")
-    return loaded, project_store(loaded), StreamLayout(src_name, stream_name)
+    return loaded, stream_store(loaded, src_name, stream_name), StreamLayout(src_name, stream_name)
 
 
 @app.command("unlock")
@@ -446,7 +446,7 @@ def prune_cmd(
     """Apply `retention` (keep_days / keep_runs): remove superseded attempts and old run summaries."""
     from due.lake.layout import StreamLayout
     from due.run.prune import prune
-    from due.run.runner import project_store
+    from due.run.runner import Lakes, project_resolver
 
     loaded = load_project(project, profile)
     retention = loaded.project.retention
@@ -454,7 +454,14 @@ def prune_cmd(
         out.print("retention is not configured (retention.keep_days / keep_runs); nothing to prune")
         return
     layouts = [StreamLayout(s, n) for s, src in loaded.sources.items() for n in src.streams]
-    report = prune(project_store(loaded), layouts, retention, dry_run=dry_run)
+    lakes = Lakes(loaded, project_resolver(loaded))
+    report = prune(
+        lakes.project_lake,
+        layouts,
+        retention,
+        dry_run=dry_run,
+        stream_store=lambda lay: lakes.for_stream(lay.source, lay.stream),
+    )
     verb = "would remove" if dry_run else "removed"
     out.print(
         f"{verb} {len(report.removed_attempts)} superseded attempt(s) and {len(report.removed_runs)} "
