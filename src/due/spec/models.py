@@ -858,7 +858,7 @@ EVENTS = frozenset(
         "run.started", "run.succeeded", "run.failed", "stream.failed",
         "integrity.warned", "integrity.failed", "volume.collapsed", "records.rejected",
         "limit.exceeded", "page.poisoned", "circuit.opened",
-        "lock.skipped", "lock.stale_taken", "commit.superseded", "pii.detected",
+        "lock.skipped", "lock.stale_taken", "commit.superseded", "pii.detected", "pii.unsalted",
     }
 )  # fmt: skip
 

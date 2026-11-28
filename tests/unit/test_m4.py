@@ -360,7 +360,7 @@ def test_cli_backfill_retry_state_prune(make_project: Any, monkeypatch: pytest.M
     assert "no saved state" in cli.invoke(app, ["state", "show", "demo.items", "-C", str(root)]).stdout
     pr = cli.invoke(app, ["prune", "-C", str(root), "--dry-run"])
     assert pr.exit_code == 0 and "would remove" in pr.stdout
-    summary_runs = store_of(root).list_dir("_due/runs")
+    summary_runs = [n for n in store_of(root).list_dir("_due/runs") if n.endswith(".json")]
     retry = cli.invoke(app, ["retry", summary_runs[0].removesuffix(".json"), "-C", str(root)])
     assert retry.exit_code != 0 and "no failed units" in str(retry.exception)
 
@@ -431,7 +431,9 @@ def test_stream_level_destination_url_is_honoured(make_project: Any) -> None:
     assert result.units[0].status == "committed"
     assert len(rows(FsspecStore(other))) == 2  # the stream's own lake
     assert FsspecStore(main).list_files(f"{L.base}/data") == []
-    assert len(FsspecStore(main).list_dir("_due/runs")) == 1  # run summaries stay with the project
+    assert (
+        len([n for n in FsspecStore(main).list_dir("_due/runs") if n.endswith(".json")]) == 1
+    )  # run summaries stay with the project
 
 
 def test_backfill_inside_a_stored_window_lands_no_duplicates(make_project: Any) -> None:

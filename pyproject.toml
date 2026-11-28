@@ -91,6 +91,7 @@ ignore = ["RUF001", "RUF002", "RUF003"]  # allow typographic characters (·, →
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["E501"]  # tests embed inline YAML specs; splitting them hurts readability
+"src/due/observe/report.py" = ["E501"]  # inline CSS and HTML template
 
 [tool.mypy]
 python_version = "3.12"
@@ -100,7 +101,7 @@ plugins = ["pydantic.mypy"]
 warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
-module = ["jmespath.*", "keyring.*", "boto3.*", "google.*", "azure.*", "openpyxl.*", "pyarrow.*", "lxml.*", "defusedxml.*", "zstandard.*", "fsspec.*", "s3fs.*", "gcsfs.*", "adlfs.*"]
+module = ["jmespath.*", "keyring.*", "boto3.*", "google.*", "azure.*", "openpyxl.*", "pyarrow.*", "lxml.*", "defusedxml.*", "zstandard.*", "fsspec.*", "s3fs.*", "gcsfs.*", "adlfs.*", "opentelemetry.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

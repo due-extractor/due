@@ -73,10 +73,13 @@ def prune(
                         store.delete(layout.manifest(attempt))
     if cutoff is not None:
         for name in runs_store.list_dir("_due/runs"):
+            if not name.endswith(".json"):
+                continue  # HTML reports go together with their summary below
             summary, _ = runs_store.read_json(f"_due/runs/{name}")
             finished = str((summary or {}).get("finished_at") or "")
             if finished and datetime.fromisoformat(finished) < cutoff:
                 report.removed_runs.append(name.removesuffix(".json"))
                 if not dry_run:
                     runs_store.delete(f"_due/runs/{name}")
+                    runs_store.delete(f"_due/runs/{name.removesuffix('.json')}.html")
     return report

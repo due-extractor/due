@@ -57,7 +57,14 @@
   - `fail` blocks the commit and keeps the previous data. `warn` commits and reports it.
 - **PII detection** of emails, phone numbers, card numbers, tokens and IP addresses, before anything is written. A detected field gets `pii.default_action` and a `pii.detected` notice, so you can add an explicit `pii.fields` rule.
 
-Not yet: alerts (M6, also in 0.5).
+**M6 (alerting and observability) is built**, so **release 0.5 is feature-complete** (not yet published):
+- **Alerts** to Slack, Microsoft Teams, Google Chat, Discord, PagerDuty, email (SMTP) or any webhook.
+  - Rules decide which events go where.
+  - `throttle` stops a flapping API from flooding a channel.
+  - Each channel gets one grouped message per run.
+- **Every run gets a self-contained HTML report** next to its summary. `due runs` lists history and `due report RUN_ID --open` opens one.
+- **`observe.log_format: json`** prints one JSON event per line for log shippers.
+- **OpenLineage** run events and **OpenTelemetry** metrics (the `otel` extra), both optional.
 
 ## Install
 ```powershell
@@ -79,6 +86,8 @@ uv run due run usgs -C connectors              # re-run: only the lookback overl
 uv run due backfill github.issues --from 2026-11-01 --to 2026-11-08 -C connectors
 uv run due state show usgs.earthquakes -C connectors
 uv run due prune --dry-run -C connectors
+uv run due runs -C connectors
+uv run due report <run_id> --open -C connectors
 ```
 
 ## Develop

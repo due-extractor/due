@@ -354,7 +354,13 @@ release: delete lock.json if owner matches
 - requests: `limit.exceeded`, `page.poisoned`, `circuit.opened`
 - locks: `lock.skipped`, `lock.stale_taken`
 - commits: `commit.superseded`
-- PII: `pii.detected` (a PII-looking field had no explicit rule, so the default action was applied)
+- PII: `pii.detected` (a PII-looking field had no explicit rule, so the default action was applied), `pii.unsalted` (values were hashed with an empty salt)
+
+**Delivery (M6):**
+- Alert rules route events to channels. Each channel receives one grouped message per run.
+- `throttle` holds back an identical alert (rule, event, stream, partition, check or field). The stamps live in `_due/alerts/throttle.json` in the project lake.
+- Delivery failures become run warnings and never change the exit code.
+- Settings live in `internal.observe` in defaults.yaml: timeouts, message size limits per channel, the PagerDuty URL, file locations and OpenLineage constants.
 
 ---
 

@@ -108,6 +108,13 @@ class RunResult:
     lake: str
     units: list[UnitResult] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    started_at: str | None = None
+    notices: list[dict[str, Any]] = field(default_factory=list)
+    """Stream-level events raised while running (e.g. lock.stale_taken); input for `observe.collect`."""
+    events: list[dict[str, Any]] = field(default_factory=list)
+    """Every event of the finished run (LLD §4.10), filled by `observe.finish`."""
+    alerts: dict[str, Any] = field(default_factory=dict)
+    report: str | None = None
 
     @property
     def exit_code(self) -> int:
@@ -906,7 +913,10 @@ async def run_project(
     dry_run: bool = False,
     windows: Mapping[tuple[str, str], list[Window]] | None = None,
     retry_of: str | None = None,
+    notify_transport: httpx.AsyncBaseTransport | None = None,
 ) -> RunResult:
+    from due import observe
+
     clock = clock or Clock()
     run_id = new_ulid(clock.wall())
     resolver = project_resolver(project, env)
@@ -916,9 +926,15 @@ async def run_project(
     if retry is not None:
         selection = [f"{s}.{n}" for (s, n) in retry]
     chosen = _select(project, selection)
-    result = RunResult(run_id, store.describe())
-    engine = TemplateEngine()
     now = now or datetime.now(UTC)
+    result = RunResult(run_id, store.describe(), started_at=now.isoformat())
+    engine = TemplateEngine()
+    if project.project.observe.otel.enabled:
+        observe.require_otel()  # fail before any request (exit 2) rather than after the work
+    if not dry_run:
+        result.warnings += await observe.start(
+            project, chosen, run_id, result.lake, resolver, notify_transport
+        )
     salt = resolver.resolve(project.project.pii.salt) if project.project.pii.salt else ""
     ctx = _RunContext(project, lakes, result, run_id, now, engine, salt, clock, dry_run, windows, retry)
     for src_name, names in chosen.items():
@@ -938,21 +954,20 @@ async def run_project(
             for name in _order(names, streams):
                 await ctx.run_stream(client, src_name, name, streams[name])
     if not dry_run:
-        store.write_json(
-            run_summary(run_id),
-            {
-                "format": 1,
-                "run_id": run_id,
-                "due_version": __version__,
-                "profile": project.profile,
-                "retry_of": retry_of,
-                "started_at": now.isoformat(),
-                "finished_at": datetime.now(UTC).isoformat(),
-                "exit_code": result.exit_code,
-                "warnings": result.warnings,
-                "units": [asdict(u) for u in result.units],
-            },
-        )
+        summary: dict[str, Any] = {
+            "format": 1,
+            "run_id": run_id,
+            "due_version": __version__,
+            "profile": project.profile,
+            "retry_of": retry_of,
+            "started_at": now.isoformat(),
+            "finished_at": datetime.now(UTC).isoformat(),
+            "exit_code": result.exit_code,
+            "warnings": result.warnings,
+            "units": [asdict(u) for u in result.units],
+        }
+        await observe.finish(project, result, summary, store, resolver, chosen, notify_transport)
+        store.write_json(run_summary(run_id), summary)
     return result
 
 
@@ -1037,6 +1052,11 @@ class _RunContext:
         except LockHeld as exc:
             self.result.units.append(UnitResult(src, name, None, "-", "skipped", error=str(exc)))
             return
+        if lock.stale_taken:
+            self.result.notices.append(
+                {"event": "lock.stale_taken", "source": src, "stream": name,
+                 "message": "took over an expired lock left by a crashed or killed run"}
+            )  # fmt: skip
         try:
             notes, resumable = recover(store, layout)
             self.result.warnings += [f"{src}.{name}: {n}" for n in notes]

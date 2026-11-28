@@ -182,6 +182,21 @@ internal:
     part_digits: 5                   # part-00000.ndjson.gz
     state_windows_kept: 200          # recent windows remembered per partition (older ones live in pointers)
     history_runs_kept: 30            # recent committed counts kept in state (volume_collapse baseline)
+  observe:
+    send_timeout: 15s                  # per alert / lineage request; delivery failures never fail the run
+    max_events_per_message: 25         # alert body lists at most this many events (then "+ n more")
+    max_chars: { pagerduty: 1024, slack: 35000, teams: 20000, gchat: 4000, discord: 1900, webhook: 1000000, email: 1000000 }
+    pagerduty_url: "https://events.pagerduty.com/v2/enqueue"
+    smtp_ssl_port: 465                 # implicit TLS; any other port uses STARTTLS when the server offers it
+    throttle_file: "_due/alerts/throttle.json"
+    report_file: "_due/runs/{run_id}.html"
+    runs_dir: "_due/runs"
+    runs_listed: 20                    # `due runs` default --limit
+    openlineage_path: "/api/v1/lineage"
+    openlineage_producer: "https://github.com/abhishekmanjunatha/due"
+    openlineage_schema: "https://openlineage.io/spec/2-0-2/OpenLineage.json#/definitions/RunEvent"
+    openlineage_error_facet: "https://openlineage.io/spec/facets/1-0-1/ErrorMessageRunFacet.json"
+    otel_service_name: "due"
   pii:
     mask_keep_last: 4                # `mask` keeps this many trailing characters, e.g. ****1234
     mask_char: "*"

@@ -25,7 +25,7 @@ from due.errors import (
     MissingExtra,
     SecretError,
 )
-from due.spec.loader import PROJECT_FILE, load_project
+from due.spec.loader import PROJECT_FILE, builtin_defaults, load_project
 from due.spec.merge import Origins, get_path
 from due.spec.validate import validate as run_validate
 from due.units import format_duration
@@ -276,7 +276,7 @@ def run_cmd(
     from due.run.runner import run_project
 
     loaded = load_project(project, profile)
-    _render_run(asyncio.run(run_project(loaded, selection, dry_run=dry_run)), dry_run)
+    _render_run(asyncio.run(run_project(loaded, selection, dry_run=dry_run)), dry_run, _log_format(loaded))
 
 
 @app.command("backfill")
@@ -307,7 +307,8 @@ def backfill_cmd(
     if lo >= hi:
         raise ConfigError_("--from must be earlier than --to")
     windows = {(src_name, stream_name): backfill_windows(stream, lo, hi)}
-    _render_run(asyncio.run(run_project(loaded, [selection], windows=windows, dry_run=dry_run)), dry_run)
+    result = asyncio.run(run_project(loaded, [selection], windows=windows, dry_run=dry_run))
+    _render_run(result, dry_run, _log_format(loaded))
 
 
 @app.command("retry")
@@ -322,10 +323,33 @@ def retry_cmd(
     from due.run.runner import run_project
 
     loaded = load_project(project, profile)
-    _render_run(asyncio.run(run_project(loaded, retry_of=run_id)), False)
+    _render_run(asyncio.run(run_project(loaded, retry_of=run_id)), False, _log_format(loaded))
 
 
-def _render_run(result: Any, dry_run: bool) -> None:
+def _log_format(loaded: Any) -> str:
+    return str(loaded.project.observe.log_format)
+
+
+def _render_json(result: Any, dry_run: bool) -> None:
+    """`observe.log_format: json`: one JSON object per line, for log shippers (LLD §4.10)."""
+    import json as _json
+
+    for event in result.events:
+        out.print(_json.dumps(event, default=str), markup=False, highlight=False, soft_wrap=True)
+    for warning in result.warnings:
+        line = {"event": "log.warning", "run_id": result.run_id, "severity": "warning", "message": warning}
+        err.print(_json.dumps(line), markup=False, highlight=False, soft_wrap=True)
+    if dry_run:
+        for u in result.units:
+            plan = {"event": "unit.planned", "run_id": result.run_id, "source": u.source, "stream": u.stream,
+                    "partition": u.partition, "window": u.window, "status": u.status}  # fmt: skip
+            out.print(_json.dumps(plan, default=str), markup=False, highlight=False, soft_wrap=True)
+    raise typer.Exit(result.exit_code)
+
+
+def _render_run(result: Any, dry_run: bool, log_format: str = "pretty") -> None:
+    if log_format == "json":
+        _render_json(result, dry_run)
     for warning in result.warnings:
         out.print(f"[yellow]warning[/yellow] {escape(warning)}")
     title = f"run {result.run_id}" + (" (dry run)" if dry_run else "")
@@ -375,7 +399,101 @@ def _render_run(result: Any, dry_run: bool) -> None:
             out.print(f"[yellow]{escape(str(e.get('event')))}[/yellow] {label}: {escape(text)}")
         if u.error:
             err.print(f"[red]{label}[/red]: {escape(u.error)}")
+    for e in getattr(result, "events", []):
+        if e.get("event") == "lock.stale_taken":
+            where = escape(f"{e.get('source')}.{e.get('stream')}")
+            out.print(f"[yellow]lock.stale_taken[/yellow] {where}: took over an expired lock")
+    alerts = getattr(result, "alerts", {}) or {}
+    if alerts.get("sent") or alerts.get("suppressed"):
+        sent = ", ".join(f"{k} ({v})" for k, v in alerts.get("sent", {}).items()) or "none"
+        held = alerts.get("suppressed", 0)
+        out.print(f"[dim]alerts sent to {escape(sent)}; {held} suppressed by throttle[/dim]")
+    if getattr(result, "report", None):
+        out.print(f"[dim]report: {escape(str(result.report))}[/dim]")
     raise typer.Exit(result.exit_code)
+
+
+def _summaries(store: Any, limit: int | None = None) -> list[dict[str, Any]]:
+    runs_dir = str(builtin_defaults()["internal"]["observe"]["runs_dir"])
+    names = sorted(
+        (n for n in store.list_dir(runs_dir) if n.endswith(".json")), reverse=True
+    )  # ULIDs sort by time
+    found = []
+    for name in names[:limit] if limit else names:
+        summary, _ = store.read_json(f"{runs_dir}/{name}")
+        if isinstance(summary, dict):
+            found.append(summary)
+    return found
+
+
+@app.command("runs")
+def runs_cmd(
+    project: ProjectOpt = Path(),
+    profile: ProfileOpt = None,
+    limit: Annotated[int | None, typer.Option("--limit", "-n", help="Most recent runs to list.")] = None,
+) -> None:
+    """Run history from the lake: outcome, units, records written and alerts sent."""
+    from due.run.runner import project_store
+
+    loaded = load_project(project, profile)
+    count = limit or int(builtin_defaults()["internal"]["observe"]["runs_listed"])
+    summaries = _summaries(project_store(loaded), count)
+    if not summaries:
+        out.print("no runs yet")
+        return
+    table = Table(pad_edge=False, title=f"last {len(summaries)} run(s)", title_justify="left")
+    for col in ("run", "started", "profile", "exit", "units", "failed", "written", "events", "alerts"):
+        table.add_column(col, overflow="fold")
+    for s in summaries:
+        units = s.get("units", [])
+        written = sum(int((u.get("counts") or {}).get("written", 0)) for u in units)
+        bad = sum(1 for u in units if u.get("status") in ("failed", "limit"))
+        noisy = sum(1 for e in s.get("events", []) if e.get("severity") in ("error", "warning"))
+        sent = ", ".join((s.get("alerts") or {}).get("sent", {})) or "-"
+        code = int(s.get("exit_code", 0))
+        started = str(s.get("started_at", "")).split(".")[0].replace("T", " ")
+        table.add_row(
+            escape(str(s.get("run_id"))),
+            escape(started),
+            escape(str(s.get("profile"))),
+            f"[{'green' if code == 0 else 'red'}]{code}[/]",
+            str(len(units)),
+            str(bad),
+            f"{written:,}",
+            str(noisy),
+            escape(sent),
+        )
+    out.print(table)
+
+
+@app.command("report")
+def report_cmd(
+    run_id: Annotated[str, typer.Argument(help="Run whose HTML report to show (see `due runs`).")],
+    project: ProjectOpt = Path(),
+    profile: ProfileOpt = None,
+    open_it: Annotated[bool, typer.Option("--open", help="Open it in the browser.")] = False,
+) -> None:
+    """Print where a run's HTML report is (downloading it from a cloud lake), optionally open it."""
+    import tempfile
+    import webbrowser
+
+    from due.lake.store import LocalStore
+    from due.run.runner import project_store
+
+    loaded = load_project(project, profile)
+    store = project_store(loaded)
+    rel = str(builtin_defaults()["internal"]["observe"]["report_file"]).format(run_id=run_id)
+    data = store.read_bytes(rel)
+    if data is None:
+        raise ConfigError_(f"no HTML report for run '{run_id}' (is observe.report on? see `due runs`)")
+    if isinstance(store, LocalStore):
+        path = store.root / rel
+    else:
+        path = Path(tempfile.gettempdir()) / f"due-report-{run_id}.html"
+        path.write_bytes(data)
+    out.print(str(path), markup=False, highlight=False)
+    if open_it:
+        webbrowser.open(path.resolve().as_uri())
 
 
 def _stream_store(selection: str, project: Path, profile: str | None) -> tuple[Any, Any, Any]:

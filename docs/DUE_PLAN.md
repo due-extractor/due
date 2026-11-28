@@ -349,7 +349,7 @@ All APIs below responded on 2026-11-27.
   - run locking, metadata columns, delete detection, retention, `due retry`
   - an **idempotency test suite** that kills runs at every commit step and asserts G1–G7
 - **M5. Integrity and PII** ✅ (2026-11-28; checked on all 17 real connectors, Windows and Linux): pagination integrity, required key and cursor fields, `reconcile_total`, `min_records`, `volume_collapse`, `max_rejected_ratio`, PII detection and actions.
-- **M6. Alerting and observability:** 7 channels, alert rules and throttling, JSON logs, HTML report, OTel and OpenLineage, `due runs`.
+- **M6. Alerting and observability** ✅ (2026-11-28; delivery tested over real HTTP, while Slack, Teams, PagerDuty and SMTP are checked by payload and protocol only): 7 channels, alert rules and throttling, JSON logs, HTML report, OTel and OpenLineage, `due runs`.
 - **M7. Developer UX:** `init` (URL/curl/HAR/Postman/OpenAPI), `doctor`, `test`, `plan`, `preview`, `discover`, `query`, `diff`, `state`, `schedule`.
 - **M8. Local UI:** `due ui` with spec builder, live preview, integrity and PII, alerts, destination and schedule screens.
 
@@ -360,7 +360,7 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 |---|---|---|
 | **0.1** ✅ built 2026-11-28 (never tagged separately; included in 0.3) | M1–M3 + a minimal local sink (NDJSON, commit protocol) | Extracting any supported API to local disk from YAML |
 | **0.3** ✅ `v0.3.1` on PyPI as `due-extractor`, 2026-11-28 (`v0.3.0` was tagged but never published) | M4: S3/GCS/ADLS, all formats, CDC, rerun guarantees G1–G7, locking, retention, `due retry` | Production-safe incremental loads to a cloud lake |
-| **0.5** | M5 + M6: integrity checks, PII, alerting, HTML report | Trusted, monitored extraction |
+| **0.5** ✅ built 2026-11-28 (not yet tagged or published) | M5 + M6: integrity checks, PII, alerting, HTML report | Trusted, monitored extraction |
 | **0.7** | M7: `init`, `doctor`, `test`, `plan`, `preview`, `query`, `diff`, `schedule` | Fast setup and easy maintenance |
 | **0.9** | M8: `due ui` | No-code users; v1 feature-complete beta |
 | **1.0** | Hardening: full Phase 4 across all tiers, docs site, spec format frozen | Stable public release |
@@ -416,6 +416,24 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
   - Param defaults are used when the variable isn't set.
 
 **Clarification C4, 2026-11-28 (found in M4):** Avro output with zstd on Python < 3.14 needs `backports.zstd` (fastavro uses the stdlib `compression.zstd` from 3.14). It's now part of the `zstd` extra, and `due run` fails before any request if it's missing. Packaging only, not breaking.
+
+**M6 notes, 2026-11-28.**
+- **Events:** every run produces the LLD §4.10 events.
+  - They're written to the run summary, delivered to alert channels, printed by the CLI (`observe.log_format: json` prints one JSON object per line) and shown in the HTML report.
+  - `circuit.opened` and `page.poisoned` still surface as `stream.failed`, with the reason in the message.
+- **Alerts:**
+  - Each channel gets one grouped message per run, most severe events first.
+  - A rule's `throttle` holds back an identical alert (same rule, event, stream, partition and check or field). The last-sent stamps live in the lake (`_due/alerts/throttle.json`), so throttling works across runs and machines.
+  - A failing channel becomes a run warning; it never fails the run.
+- **Channel formats:**
+  - Teams uses an Adaptive Card, which Workflows/Power Automate webhooks expect; the old Office 365 connectors are retired.
+  - PagerDuty uses Events API v2, with a dedup key per run.
+  - Email uses SMTP, with implicit TLS on 465 and STARTTLS elsewhere when offered.
+- **Reports:** the HTML report is self-contained (no scripts or external assets) and sits next to the run summary in `_due/runs/`. `due prune` removes it with its summary. `due runs` lists history and `due report RUN_ID [--open]` shows a report, downloading it from a cloud lake.
+- **OpenLineage:** one OpenLineage run per DUE run (START, then COMPLETE or FAIL with the error), POSTed to `<url>/api/v1/lineage`. Inputs are the API streams and outputs are their lake locations.
+- **OpenTelemetry:** OTel metrics (`due.records.written`, `due.records.fetched`, `due.units`, `due.run.duration`) are pushed once per run via OTLP when `observe.otel.enabled` is on. The `otel` extra is checked before any request (exit 2).
+- **Clarification C5 (additive):** `pii.unsalted` (hashing with an empty `pii.salt`, added in M5) is now an alertable event.
+- **Real tests:** an ECB run alerted httpbin.org in the Slack, Discord and webhook formats and sent OpenLineage START and COMPLETE. A rerun alerted `commit.superseded`, and a third run's throttle held it back. A failing restcountries run (no API key) produced `stream.failed` and `run.failed` alerts in JSON-log mode. The real OTel SDK recorded all four metrics.
 
 **M5 notes, 2026-11-28.**
 - **Run history:** `volume_collapse` takes its baseline from a short history of committed counts kept in each partition's state file (`internal.lake.history_runs_kept`, default 30). Reading old manifests would be slow on cloud lakes.
@@ -476,4 +494,4 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 1. Rotate the leaked Slack webhook (D1).
 2. Create the new `due` GitHub repo (empty for now).
 3. ~~Design review~~ ✅ approved 2026-11-27, spec v1 frozen.
-4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅ · ~~M3 (sources, pagination, decoders, `due preview`)~~ ✅. ~~local NDJSON sink + `due run`~~ ✅. **Release 0.1 is feature-complete** (local `file://` lake). ~~M4 (cloud storage via fsspec, Parquet/CSV/Avro, delete detection, resume, `matrix_from`, retention, backfill, retry, crash suite)~~ ✅. **Release 0.3 is published as `due-extractor` 0.3.1** (it includes 0.1; `v0.3.0` was tagged but never published). ~~M5 (integrity checks and PII)~~ ✅. **Next: M6** (alerting and observability), which completes release 0.5.
+4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅ · ~~M3 (sources, pagination, decoders, `due preview`)~~ ✅. ~~local NDJSON sink + `due run`~~ ✅. **Release 0.1 is feature-complete** (local `file://` lake). ~~M4 (cloud storage via fsspec, Parquet/CSV/Avro, delete detection, resume, `matrix_from`, retention, backfill, retry, crash suite)~~ ✅. **Release 0.3 is published as `due-extractor` 0.3.1** (it includes 0.1; `v0.3.0` was tagged but never published). ~~M5 (integrity checks and PII)~~ ✅ · ~~M6 (alerting and observability)~~ ✅. **Release 0.5 is feature-complete** (not yet tagged or published). **Next: M7** (developer UX).
