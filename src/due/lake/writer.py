@@ -15,7 +15,9 @@ import hashlib
 import io
 import json
 import sys
-from collections.abc import Callable, Iterator, Mapping
+import threading
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any
@@ -85,6 +87,8 @@ class PartWriter:
     destination: m.Destination
     on_part: OnPart | None = None
     parts: list[PartInfo] = field(default_factory=list)
+    row_group_bytes: int | None = None
+    """Parquet row-group budget in Arrow bytes (the project's `engine.parquet_row_group_bytes`)."""
     _buf: IO[bytes] | None = None
     _rows: int = 0
     _bytes: int = 0
@@ -118,7 +122,7 @@ class PartWriter:
         buffer = self._buffer_path
         name = f"part-{len(self.parts):0{self._digits}d}{extension(self.destination)}"
         target = self.directory / name
-        coercions = _finalise(buffer, target, self.destination)
+        coercions = _finalise(buffer, target, self.destination, self.row_group_bytes)
         buffer.unlink(missing_ok=True)
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
         info = PartInfo(name, self._rows, self._bytes, digest, tuple(coercions))
@@ -156,7 +160,7 @@ def _open_compressed(path: Path, compression: str) -> Any:  # a binary file-like
     return path.open("wb")
 
 
-def _finalise(buffer: Path, target: Path, dest: m.Destination) -> list[str]:
+def _finalise(buffer: Path, target: Path, dest: m.Destination, group_bytes: int | None = None) -> list[str]:
     if dest.format == "ndjson":
         with buffer.open("rb") as src, _open_compressed(target, dest.compression) as out:
             while chunk := src.read(_COPY_BUFFER):
@@ -165,7 +169,7 @@ def _finalise(buffer: Path, target: Path, dest: m.Destination) -> list[str]:
     if dest.format == "csv":
         return _to_csv(buffer, target, dest)
     if dest.format == "parquet":
-        return _to_parquet(buffer, target, dest)
+        return _to_parquet(buffer, target, dest, group_bytes)
     return _to_avro(buffer, target, dest)
 
 
@@ -212,7 +216,7 @@ def _kind(value: Any) -> str:
     return "string"
 
 
-def _field_kinds(rows: list[dict[str, Any]]) -> dict[str, set[str]]:
+def _field_kinds(rows: Iterable[dict[str, Any]]) -> dict[str, set[str]]:
     kinds: dict[str, set[str]] = {}
     for row in rows:
         for key, value in row.items():
@@ -226,26 +230,100 @@ def _compatible(kinds: set[str]) -> bool:
 
 
 def _stringify(rows: list[dict[str, Any]], fields: set[str]) -> list[dict[str, Any]]:
+    if not fields:
+        return rows  # nothing to convert: no copy
     return [{k: (_cell(v) if k in fields and v is not None else v) for k, v in row.items()} for row in rows]
 
 
-def _to_parquet(buffer: Path, target: Path, dest: m.Destination) -> list[str]:
+def _batches(path: Path) -> Iterator[list[dict[str, Any]]]:
+    """The buffered part in slices of `internal.lake.convert_batch_rows`, so memory stays bounded."""
+    size = int(builtin_defaults()["internal"]["lake"]["convert_batch_rows"])
+    batch: list[dict[str, Any]] = []
+    for row in _lines(path):
+        batch.append(row)
+        if len(batch) >= size:
+            yield batch
+            batch = []
+    if batch:
+        yield batch
+
+
+_POOL_LOCK = threading.Lock()
+_POOL_USERS: list[Any] = []  # the pool to restore, held while any part is being written
+
+
+@contextmanager
+def _system_arrow_pool() -> Iterator[None]:
+    """Use Arrow's system allocator while a part is written, then restore the previous default.
+
+    The default (mimalloc) keeps freed buffers, which measured about 35 MB more per part on Linux and
+    broke the 1M-records/200 MB budget (NFR2). Reference-counted, as parts may finish in parallel threads.
+    """
+    import pyarrow as pa
+
+    with _POOL_LOCK:
+        if not _POOL_USERS:
+            previous = pa.default_memory_pool()
+            pa.set_memory_pool(pa.system_memory_pool())
+        else:
+            previous = _POOL_USERS[0]
+        _POOL_USERS.append(previous)
+    try:
+        yield
+    finally:
+        with _POOL_LOCK:
+            _POOL_USERS.pop()
+            if not _POOL_USERS:
+                pa.set_memory_pool(previous)
+                pa.system_memory_pool().release_unused()
+
+
+def _to_parquet(buffer: Path, target: Path, dest: m.Destination, group_bytes: int | None = None) -> list[str]:
+    with _system_arrow_pool():
+        return _write_parquet(buffer, target, dest, group_bytes)
+
+
+def _write_parquet(buffer: Path, target: Path, dest: m.Destination, group_bytes: int | None) -> list[str]:
+    """Stream the buffered NDJSON into Parquet in bounded batches (NFR2), in three passes:
+    field kinds (which columns conflict), the unified Arrow schema, then the write itself."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    rows = list(_lines(buffer))
-    kinds = _field_kinds(rows)
+    kinds = _field_kinds(_lines(buffer))
     conflicts = {k for k, ks in kinds.items() if not _compatible(ks)}
+    arrow_errors = (pa.ArrowInvalid, pa.ArrowTypeError, pa.ArrowNotImplementedError)
+
+    def schema_of(stringified: set[str]) -> Any:
+        schemas = [pa.Table.from_pylist(_stringify(b, stringified)).schema for b in _batches(buffer)]
+        return pa.unify_schemas(schemas, promote_options="permissive") if schemas else pa.schema([])
+
     try:
-        table = pa.Table.from_pylist(_stringify(rows, conflicts) if conflicts else rows)
-    except (pa.ArrowInvalid, pa.ArrowTypeError, pa.ArrowNotImplementedError):
+        schema = schema_of(conflicts)
+    except arrow_errors:
         # conflicts deep inside nested values: keep those nested fields as JSON text
         conflicts |= {k for k, ks in kinds.items() if ks & {"object", "array"}}
-        table = pa.Table.from_pylist(_stringify(rows, conflicts))
+        schema = schema_of(conflicts)
     codec = {"none": "NONE", "gzip": "GZIP", "zstd": "ZSTD", "snappy": "SNAPPY"}[dest.compression]
-    group_bytes = parse_size(builtin_defaults()["project"]["engine"]["parquet_row_group_bytes"])
-    avg_row = max(dest.part_max_bytes // max(len(rows), 1), 1)
-    pq.write_table(table, target, compression=codec, row_group_size=max(group_bytes // avg_row, 1))
+    if group_bytes is None:
+        group_bytes = parse_size(builtin_defaults()["project"]["engine"]["parquet_row_group_bytes"])
+    with pq.ParquetWriter(target, schema, compression=codec) as out:
+        pending: list[Any] = []  # Arrow batches (compact, columnar) waiting to fill a row group
+        held_bytes = 0
+
+        def flush() -> None:
+            table = pa.Table.from_batches(pending, schema)
+            out.write_table(table, row_group_size=table.num_rows)  # exactly one row group
+            pending.clear()
+
+        for batch in _batches(buffer):
+            arrow = pa.RecordBatch.from_pylist(_stringify(batch, conflicts), schema=schema)
+            pending.append(arrow)
+            held_bytes += arrow.nbytes
+            if held_bytes >= group_bytes:
+                flush()
+                held_bytes = 0
+        if pending:
+            flush()
     return [f"{c}: mixed types written as string (parquet)" for c in sorted(conflicts)]
 
 
@@ -261,10 +339,9 @@ def _avro_name(name: str) -> str:
 def _to_avro(buffer: Path, target: Path, dest: m.Destination) -> list[str]:
     import fastavro
 
-    rows = list(_lines(buffer))
     plan: dict[str, tuple[str, str]] = {}  # field -> (avro name, avro type)
     coerced: list[str] = []
-    for name, ks in _field_kinds(rows).items():
+    for name, ks in _field_kinds(_lines(buffer)).items():  # pass 1 (streamed): the schema
         real = ks - {"null"}
         if real == {"int", "float"}:
             avro_type = "double"
@@ -293,7 +370,7 @@ def _to_avro(buffer: Path, target: Path, dest: m.Destination) -> list[str]:
         return value
 
     def records() -> Iterator[dict[str, Any]]:
-        for row in rows:
+        for row in _lines(buffer):  # pass 2 (streamed): the records
             yield {plan[k][0]: convert(v, plan[k][1]) for k, v in row.items()}
 
     codec = {"none": "null", "gzip": "deflate", "zstd": "zstandard", "snappy": "snappy"}[dest.compression]

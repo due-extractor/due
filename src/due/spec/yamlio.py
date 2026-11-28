@@ -114,4 +114,5 @@ def load_file(path: Path) -> YamlDoc:
 
 def load_plain(text: str) -> Any:
     """Strict-load a YAML snippet (used for defaults and env-var override values)."""
-    return yaml.load(text, Loader=_StrictLoader)
+    # _StrictLoader subclasses yaml.SafeLoader (bandit B506 sees only the call)
+    return yaml.load(text, Loader=_StrictLoader)  # nosec B506

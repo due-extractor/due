@@ -1,0 +1,67 @@
+{
+ "format": 1,
+ "selection": "nasa.apod",
+ "recorded_at": "2026-11-28T16:31:51.027751+00:00",
+ "due_version": "0.9.0",
+ "pages_cap": 2,
+ "pii_protected_records": 4,
+ "interactions": [
+  {
+   "request": {
+    "method": "GET",
+    "url": "https://api.nasa.gov/planetary/apod?api_key=%3Credacted%3E&start_date=2026-11-25&thumbs=true",
+    "body": ""
+   },
+   "response": {
+    "status": 200,
+    "headers": {
+     "date": "Sat, 28 Nov 2026 16:31:53 GMT",
+     "content-type": "application/json",
+     "connection": "keep-alive",
+     "access-control-allow-origin": "*",
+     "access-control-expose-headers": "X-RateLimit-Limit, X-RateLimit-Remaining",
+     "age": "1",
+     "referrer-policy": "strict-origin-when-cross-origin",
+     "strict-transport-security": "max-age=31536000; includeSubDomains; preload",
+     "vary": "Accept-Encoding",
+     "via": "https/1.1 api-umbrella (ApacheTrafficServer [cMsSf ])",
+     "x-api-umbrella-request-id": "d24bvr4qir6rpci20sn0",
+     "x-cache": "MISS",
+     "x-content-type-options": "nosniff",
+     "x-powered-by": "appdat",
+     "x-ratelimit-limit": "10",
+     "x-ratelimit-remaining": "1",
+     "x-using-nginx-controller": "true",
+     "x-vcap-request-id": "0669534e-dba5-4fd1-4a67-c53414e7c60a",
+     "x-xss-protection": "1; mode=block",
+     "x-frame-options": "SAMEORIGIN"
+    },
+    "encoding": "text",
+    "body": "[{\"date\": \"2026-11-25\", \"explanation\": \"Get out your red/blue glasses and check out this stereo scene from Taurus-Littrow valley on the Moon! The color anaglyph features a detailed 3D view of Apollo 17's Lunar Rover in the foreground. Behind it lies the Lunar Module and distant lunar hills. Because the world was going to be able to watch the Lunar Module's ascent stage liftoff via the rover's TV camera, this parking place was also known as the VIP Site. In December of 1972, Apollo 17 astronauts Eugene Cernan and Harrison Schmitt spent about 75 hours on the Moon, while colleague Ronald Evans orbited overhead. The crew returned with 110 kilograms of rock and soil samples, more than from any of the other lunar landing sites. Cernan and Schmitt are still the last to walk (or drive) on the Moon.Tomorrow's picture: dark cloud\\t\\t\\t\\t\\t\\t\", \"hdurl\": \"https://science.nasa.gov/wp-content/themes/nasa-child/assets/images/nasa-logo@2x.png\", \"media_type\": \"image\", \"service_version\": \"v1\", \"title\": \"NASA Science\", \"url\": \"https://science.nasa.gov/wp-content/themes/nasa-child/assets/images/nasa-logo@2x.png\"}, {\"date\": \"2026-11-26\", \"explanation\": \"Get out your red/blue glasses and check out this stereo scene from Taurus-Littrow valley on the Moon! The color anaglyph features a detailed 3D view of Apollo 17's Lunar Rover in the foreground. Behind it lies the Lunar Module and distant lunar hills. Because the world was going to be able to watch the Lunar Module's ascent stage liftoff via the rover's TV camera, this parking place was also known as the VIP Site. In December of 1972, Apollo 17 astronauts Eugene Cernan and Harrison Schmitt spent about 75 hours on the Moon, while colleague Ronald Evans orbited overhead. The crew returned with 110 kilograms of rock and soil samples, more than from any of the other lunar landing sites. Cernan and Schmitt are still the last to walk (or drive) on the Moon.Tomorrow's picture: dark cloud\\t\\t\\t\\t\\t\\t\", \"hdurl\": \"https://science.nasa.gov/wp-content/themes/nasa-child/assets/images/nasa-logo@2x.png\", \"media_type\": \"image\", \"service_version\": \"v1\", \"title\": \"NASA Science\", \"url\": \"https://science.nasa.gov/wp-content/themes/nasa-child/assets/images/nasa-logo@2x.png\"}, {\"date\": \"2026-11-27\", \"explanation\": \"Get out your red/blue glasses and check out this stereo scene from Taurus-Littrow valley on the Moon! The color anaglyph features a detailed 3D view of Apollo 17's Lunar Rover in the foreground. Behind it lies the Lunar Module and distant lunar hills. Because the world was going to be able to watch the Lunar Module's ascent stage liftoff via the rover's TV camera, this parking place was also known as the VIP Site. In December of 1972, Apollo 17 astronauts Eugene Cernan and Harrison Schmitt spent about 75 hours on the Moon, while colleague Ronald Evans orbited overhead. The crew returned with 110 kilograms of rock and soil samples, more than from any of the other lunar landing sites. Cernan and Schmitt are still the last to walk (or drive) on the Moon.Tomorrow's picture: dark cloud\\t\\t\\t\\t\\t\\t\", \"hdurl\": \"https://science.nasa.gov/wp-content/themes/nasa-child/assets/images/nasa-logo@2x.png\", \"media_type\": \"image\", \"service_version\": \"v1\", \"title\": \"NASA Science\", \"url\": \"https://science.nasa.gov/wp-content/themes/nasa-child/assets/images/nasa-logo@2x.png\"}, {\"date\": \"2026-11-28\", \"explanation\": \"Get out your red/blue glasses and check out this stereo scene from Taurus-Littrow valley on the Moon! The color anaglyph features a detailed 3D view of Apollo 17's Lunar Rover in the foreground. Behind it lies the Lunar Module and distant lunar hills. Because the world was going to be able to watch the Lunar Module's ascent stage liftoff via the rover's TV camera, this parking place was also known as the VIP Site. In December of 1972, Apollo 17 astronauts Eugene Cernan and Harrison Schmitt spent about 75 hours on the Moon, while colleague Ronald Evans orbited overhead. The crew returned with 110 kilograms of rock and soil samples, more than from any of the other lunar landing sites. Cernan and Schmitt are still the last to walk (or drive) on the Moon.Tomorrow's picture: dark cloud\\t\\t\\t\\t\\t\\t\", \"hdurl\": \"https://science.nasa.gov/wp-content/themes/nasa-child/assets/images/nasa-logo@2x.png\", \"media_type\": \"image\", \"service_version\": \"v1\", \"title\": \"NASA Science\", \"url\": \"https://science.nasa.gov/wp-content/themes/nasa-child/assets/images/nasa-logo@2x.png\"}]"
+   }
+  }
+ ],
+ "expect": {
+  "records": 4,
+  "pages": 1,
+  "more_pages": false,
+  "first_key": "\"2026-11-25\"",
+  "last_key": "\"2026-11-28\"",
+  "fields": [
+   "date",
+   "explanation",
+   "hdurl",
+   "media_type",
+   "service_version",
+   "title",
+   "url"
+  ],
+  "missing_primary_key": 0,
+  "missing_cursor": 0,
+  "integrity": {
+   "min_records": "pass",
+   "volume_collapse": "skipped",
+   "max_rejected_ratio": "pass"
+  }
+ }
+}

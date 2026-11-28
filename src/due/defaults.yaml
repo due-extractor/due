@@ -48,10 +48,10 @@ project:
     verify: true
     http2: true
   engine:
-    dedup_memory_records: 500000
-    keyindex_memory_rows: 500000
+    dedup_memory_records: 200000       # then SQLite (ADR-003); sized by the 1M-records/200 MB perf tier
+    keyindex_memory_rows: 200000
     keyindex_max_rows: 20000000
-    parquet_row_group_bytes: 64MB
+    parquet_row_group_bytes: 16MB      # uncompressed Arrow bytes; a row group is buffered whole (about 2x)
   ui: { host: "127.0.0.1", port: 8765 }
 
 source:
@@ -182,6 +182,7 @@ internal:
     part_digits: 5                   # part-00000.ndjson.gz
     state_windows_kept: 200          # recent windows remembered per partition (older ones live in pointers)
     history_runs_kept: 30            # recent committed counts kept in state (volume_collapse baseline)
+    convert_batch_rows: 2000         # rows converted to Arrow at a time when writing parquet (memory bound; measured)
   devx:                                # due init / discover / doctor / test / query / schedule (M7)
     field_depth: 3                     # nested levels listed by `due discover`
     name_max: 63                       # spec names: ^[a-z][a-z0-9_]{0,62}$

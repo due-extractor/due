@@ -39,7 +39,23 @@ jobs:
         run: uv run mypy src tools
       - name: No hard-coding (ADR-011)
         run: uv run python tools/check_hardcoding.py
-      - name: Tests + coverage (>= 85%)
+      - name: Tests + coverage (>= 85%; unit, contract and e2e tiers)
         run: uv run pytest --cov
       - name: Sample specs are valid
         run: uv run due validate connectors
+
+  security:
+    name: security scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Static analysis (bandit; reviewed exceptions in pyproject and `# nosec`)
+        run: uvx bandit@1.9.4 -c pyproject.toml -r src -q
+      - name: Known vulnerabilities in the locked dependencies (all extras + dev)
+        run: |
+          uv export --locked --all-extras --group dev --no-emit-project -q -o requirements-audit.txt
+          uvx pip-audit@2.10.1 -r requirements-audit.txt --disable-pip --no-deps --progress-spinner off

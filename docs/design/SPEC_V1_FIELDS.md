@@ -98,10 +98,10 @@
 | `network.verify` | optional | boolean | true |  | Verify TLS certificates; false logs a warning on every run. |
 | `network.http2` | optional | boolean | true |  | Use HTTP/2 when the server offers it. |
 | `engine` | optional | block | (block) |  | Engine memory and buffer tuning. |
-| `engine.dedup_memory_records` | optional | integer | 500000 | >= 1 | Keys kept in memory for deduplication before spilling to disk. |
-| `engine.keyindex_memory_rows` | optional | integer | 500000 | >= 1 | Lookback-index rows kept in memory before spilling to disk. |
+| `engine.dedup_memory_records` | optional | integer | 200000 | >= 1 | Keys kept in memory for deduplication before spilling to disk. |
+| `engine.keyindex_memory_rows` | optional | integer | 200000 | >= 1 | Lookback-index rows kept in memory before spilling to disk. |
 | `engine.keyindex_max_rows` | optional | integer | 20000000 | >= 1 | Warn above this lookback-index size (consider a smaller lookback). |
-| `engine.parquet_row_group_bytes` | optional | size | 64MB |  | Parquet row-group size (memory per open part). |
+| `engine.parquet_row_group_bytes` | optional | size | 16MB |  | Parquet row-group size in uncompressed Arrow bytes (at least one 2,000-row conversion batch). |
 | `ui` | optional | block | (block) |  | Local web UI settings. |
 | `ui.host` | optional | string | 127.0.0.1 |  | Address the local UI binds to (keep it on localhost). |
 | `ui.port` | optional | integer | 8765 | >= 1; <= 65535 | Port of the local UI. |

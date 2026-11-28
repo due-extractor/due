@@ -112,15 +112,24 @@ uv run due report <run_id> --open -C connectors
 uv run ruff format src tests tools; uv run ruff check src tests tools
 uv run mypy src tools
 uv run python tools/check_hardcoding.py
-uv run pytest --cov
-uv run pytest -m live          # real public APIs (httpbin chaos tests); nightly in CI
+uv run pytest --cov            # unit + contract + e2e tiers (offline)
+uv run pytest -m live          # real public APIs and httpbin chaos tests; nightly in CI
+uv run pytest -m perf          # 1M records under 200 MB (a few minutes per case); nightly in CI
+uvx bandit@1.9.4 -c pyproject.toml -r src   # static security scan (also a CI job, with pip-audit)
 ```
 CI runs the same gates on Windows, macOS and Linux with Python 3.12 and 3.14 ([ci.yml](.github/workflows/ci.yml)).
+
+**Test tiers:**
+- **unit** (`tests/unit/`): no network.
+- **contract** (`tests/contract/`): every example connector replayed offline from recorded real responses in `connectors/tests/cassettes/` (secrets redacted, PII hashed). When an API changes, re-record with `uv run due test record <source.stream> -C connectors --pages 2`.
+- **e2e** (`tests/e2e/`): the real `due` executable driving `init` → `validate` → `run` → `query` → `diff` → `retry` against a local HTTP API.
+- **live** (`tests/live/`): real public APIs.
+- **perf** (`tests/perf/`): memory and throughput budgets.
 
 ## Layout
 - `src/due/`: the package (`spec/`, `secrets/`, `http/`, `paginate/`, `sources/`, `decode/`, `lake/` storage and writers, `run/` planner, runner and prune, `cli/`)
 - `connectors/`: example project on real public APIs (also the validation fixture)
-- `tests/`: unit tests
+- `tests/`: unit, contract, e2e, live and perf tiers
 - `tools/`: repo tooling (the hard-coding lint)
 - `docs/`: plan, design and ADRs
 - `legacy/`: the old bk-pipeline code and its history, kept locally for reference only and **git-ignored**

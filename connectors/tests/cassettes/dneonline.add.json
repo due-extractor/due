@@ -1,0 +1,49 @@
+{
+ "format": 1,
+ "selection": "dneonline.add",
+ "recorded_at": "2026-11-28T16:31:22.996420+00:00",
+ "due_version": "0.9.0",
+ "pages_cap": 2,
+ "pii_protected_records": 0,
+ "interactions": [
+  {
+   "request": {
+    "method": "POST",
+    "url": "http://www.dneonline.com/calculator.asmx",
+    "body": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\">\n  <soap:Body>\n    <Add xmlns=\"http://tempuri.org/\"><intA>40</intA><intB>2</intB></Add>\n  </soap:Body>\n</soap:Envelope>\n"
+   },
+   "response": {
+    "status": 200,
+    "headers": {
+     "cache-control": "private, max-age=0",
+     "content-type": "text/xml; charset=utf-8",
+     "vary": "Accept-Encoding",
+     "server": "Microsoft-IIS/10.0",
+     "x-aspnet-version": "2.0.50727",
+     "x-powered-by": "ASP.NET",
+     "x-powered-by-plesk": "PleskWin",
+     "date": "Sat, 28 Nov 2026 16:31:24 GMT"
+    },
+    "encoding": "text",
+    "body": "<?xml version=\"1.0\" encoding=\"utf-8\"?><soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\"><soap:Body><AddResponse xmlns=\"http://tempuri.org/\"><AddResult>42</AddResult></AddResponse></soap:Body></soap:Envelope>"
+   }
+  }
+ ],
+ "expect": {
+  "records": 1,
+  "pages": 1,
+  "more_pages": false,
+  "first_key": null,
+  "last_key": null,
+  "fields": [
+   "AddResult"
+  ],
+  "missing_primary_key": 0,
+  "missing_cursor": 0,
+  "integrity": {
+   "min_records": "pass",
+   "volume_collapse": "skipped",
+   "max_rejected_ratio": "pass"
+  }
+ }
+}

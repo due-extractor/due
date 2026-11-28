@@ -114,6 +114,19 @@ class TransientHTTPError(HttpError):
     """Retryable failure (timeout, connection, 408/429/5xx) that exhausted its retries."""
 
 
+class RateLimitedError(HttpError):
+    """The server asked to wait longer than DUE ever waits (`internal.http.retry_after_max`).
+
+    Not retried: waiting the capped time and asking again cannot succeed, and would only keep a
+    scheduled run busy for hours. The message says when to try again."""
+
+    def __init__(
+        self, message: str, request: RequestSummary | None = None, attempts: int = 1, wait: float = 0.0
+    ) -> None:
+        super().__init__(message, request, attempts)
+        self.wait = wait
+
+
 class ClientHTTPError(HttpError):
     """Non-retryable 4xx response."""
 

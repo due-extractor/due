@@ -14,6 +14,7 @@ import random
 import ssl
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,7 @@ from due.errors import (
     CircuitOpenError,
     ClientHTTPError,
     HttpError,
+    RateLimitedError,
     RequestSummary,
     TransientHTTPError,
 )
@@ -33,7 +35,7 @@ from due.http.auth import Authenticator, build_authenticator
 from due.http.circuit import CircuitBreaker
 from due.http.clock import Clock
 from due.http.limits import LimitTracker
-from due.http.ratelimit import RateLimiter, parse_retry_after
+from due.http.ratelimit import RateLimiter, parse_retry_after, requested_wait
 from due.http.request import Renderer, RequestParts
 from due.http.retry import RetryPolicy, classify_exception
 from due.secrets import SecretResolver
@@ -255,6 +257,7 @@ class HttpClient:
                 message = f"{reason} (HTTP {status}){self._snippet(response)}"
                 raise AuthError(message, self.summary(request, status), failures + 1)
             if self.retry.retries_status(status):
+                self._refuse_long_wait(request, response, failures)
                 wait = None if self.rate.adaptive else parse_retry_after(response.headers.get("retry-after"),
                                                                          self.clock.wall())  # fmt: skip
                 count = status != httpx.codes.TOO_MANY_REQUESTS  # throttling is not a host failure
@@ -299,9 +302,34 @@ class HttpClient:
         await self.clock.sleep(delay)
         return failures
 
+    def _refuse_long_wait(self, request: httpx.Request, response: httpx.Response, failures: int) -> None:
+        """Fail now when the server asks for a longer wait than DUE will ever sleep."""
+        asked = requested_wait(response.headers, self.clock.wall())
+        if asked is None or asked <= self._retry_after_max:
+            return
+        retry_at = datetime.fromtimestamp(self.clock.wall() + asked, UTC).strftime("%Y-%m-%d %H:%M UTC")
+        raise RateLimitedError(
+            f"rate limited (HTTP {response.status_code}): the server asks to wait {_wait_text(asked)}, "
+            f"longer than DUE waits ({_wait_text(self._retry_after_max)}); run again after {retry_at}"
+            f"{self._snippet(response)}",
+            self.summary(request, response.status_code),
+            failures + 1,
+            wait=asked,
+        )
+
     def _snippet(self, response: httpx.Response) -> str:
         text = response.text[: self._error_chars].strip()
         return f": {self.resolver.redact(text)}" if text else ""
+
+
+def _wait_text(seconds: float) -> str:
+    """20719 -> '5h 45m'; under an hour -> '15m'; under a minute -> '30s'."""
+    td = timedelta(seconds=round(seconds))
+    hours, rest = divmod(td, timedelta(hours=1))
+    minutes = rest // timedelta(minutes=1)
+    if hours:
+        return f"{hours}h {minutes}m" if minutes else f"{hours}h"
+    return f"{minutes}m" if minutes else f"{td.seconds}s"
 
 
 def _json_or_none(response: httpx.Response) -> Any:

@@ -1,5 +1,5 @@
 # DUE live tests · by Abhishek Manjunatha
-# Real public APIs (plan §7). Nightly and on demand; never blocks pull requests.
+# Real public APIs and the performance budget (plan §7). Nightly and on demand; never blocks pull requests.
 name: Live
 
 on:
@@ -22,3 +22,15 @@ jobs:
       - run: uv sync --locked --group dev
       - name: Live chaos tests (httpbin)
         run: uv run pytest -m live -v
+
+  perf:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --locked --group dev
+      - name: 1M records under 200 MB (NDJSON/gzip, Parquet/zstd, incremental with key index)
+        run: uv run pytest -m perf -v -s

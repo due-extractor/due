@@ -54,7 +54,8 @@ def _field(path: str) -> Any:
 
 def _md(text: str) -> Markup:
     """Field descriptions use `code` spans; escape everything, then mark those up."""
-    return Markup(re.sub(r"`([^`]*)`", r"<code>\1</code>", str(escape(text))))
+    # the text is escaped before Markup, and only the `code` spans become tags (bandit B704)
+    return Markup(re.sub(r"`([^`]*)`", r"<code>\1</code>", str(escape(text))))  # nosec B704
 
 
 def _cell(value: Any) -> str:

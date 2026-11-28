@@ -932,7 +932,7 @@ class Engine(Model):
     keyindex_max_rows: int = Field(ge=1)
     """Warn above this lookback-index size (consider a smaller lookback)."""
     parquet_row_group_bytes: ByteSize
-    """Parquet row-group size (memory per open part)."""
+    """Parquet row-group size in uncompressed Arrow bytes (at least one 2,000-row conversion batch)."""
 
 
 class Ui(Model):

@@ -21,13 +21,14 @@ from due.errors import (
     HookError,
     HttpError,
     LimitExceeded,
+    RateLimitedError,
     TransientHTTPError,
 )
 from due.hooks import load_hook
 from due.http import ConditionalCache, FakeClock, HttpClient, LimitTracker
 from due.http.circuit import CircuitBreaker, State
 from due.http.client import build_ssl, http2_available
-from due.http.ratelimit import RateLimiter, parse_reset, parse_retry_after
+from due.http.ratelimit import RateLimiter, parse_reset, parse_retry_after, requested_wait
 from due.http.request import Renderer
 from due.http.retry import RetryPolicy, classify_exception
 from due.secrets import SecretResolver
@@ -421,6 +422,55 @@ def test_retry_after_via_adaptive_hold_is_not_doubled(tmp_path: Path) -> None:
     assert sum(clock.slept) == pytest.approx(5.0)  # backoff 1s + remaining hold 4s
 
 
+@pytest.mark.parametrize("adaptive", [True, False], ids=["adaptive", "plain"])
+def test_long_retry_after_fails_fast_instead_of_waiting(tmp_path: Path, adaptive: bool) -> None:
+    """NASA's DEMO_KEY answers 429 with Retry-After of hours: waiting 15m and retrying cannot work."""
+    mode = "true" if adaptive else "false"
+    source, stream = make_source(tmp_path, FAST_RETRY + "rate_limit: { adaptive: " + mode + " }\n")
+    calls: list[str] = []
+    clock = FakeClock()
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        calls.append(str(r.url))
+        return httpx.Response(429, headers={"Retry-After": "20719"}, text="OVER_RATE_LIMIT")
+
+    async def go() -> None:
+        async with client(source, handler, clock=clock) as c:
+            await c.fetch(stream.request)  # type: ignore[arg-type]
+
+    with pytest.raises(
+        RateLimitedError, match=r"wait 5h 45m, longer than DUE waits \(15m\); run again after"
+    ) as err:
+        run(go())
+    assert len(calls) == 1 and sum(clock.slept) == 0  # one request, no sleeping
+    assert err.value.wait == 20719 and "OVER_RATE_LIMIT" in str(err.value)
+
+
+def test_exhausted_quota_reset_far_away_fails_fast(tmp_path: Path) -> None:
+    source, stream = make_source(tmp_path, FAST_RETRY)
+    clock = FakeClock()
+    reset = str(int(clock.wall() + 2 * 3600))
+    headers = {"x-ratelimit-remaining": "0", "x-ratelimit-limit": "60", "x-ratelimit-reset": reset}
+
+    async def go() -> None:
+        async with client(source, lambda r: httpx.Response(429, headers=headers), clock=clock) as c:
+            await c.fetch(stream.request)  # type: ignore[arg-type]
+
+    with pytest.raises(RateLimitedError, match="wait 2h,"):
+        run(go())
+
+
+def test_requested_wait_reads_retry_after_then_exhausted_reset() -> None:
+    now = 1_000_000_000.0
+    assert requested_wait({"retry-after": "90"}, now) == 90
+    assert requested_wait({"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(int(now) + 50)}, now) == 50
+    assert (
+        requested_wait({"x-ratelimit-remaining": "3", "x-ratelimit-reset": str(int(now) + 50)}, now) is None
+    )
+    assert requested_wait({"x-ratelimit-remaining": "lots"}, now) is None
+    assert requested_wait({}, now) is None
+
+
 def test_retry_policy_jitter_modes() -> None:
     def policy(jitter: str) -> RetryPolicy:
         spec = m.Retry.model_validate({
@@ -479,7 +529,9 @@ def test_adaptive_signals() -> None:
     )
     assert limiter.observe({"x-ratelimit-remaining": "50", "x-ratelimit-limit": "100"}) is None
     assert limiter.observe({}, {"backoff": 10, "items": []}) == 10
-    assert limiter.observe({"retry-after": "9999"}) == 60  # capped by max_wait
+    before = limiter._hold_until
+    assert limiter.observe({"retry-after": "9999"}) == 9999  # reported as asked ...
+    assert limiter._hold_until == before  # ... but not held: the client fails fast instead
     off = RateLimiter(
         rate=None, burst=None, adaptive=False, remaining_fraction=0.05, max_wait=60, clock=clock
     )

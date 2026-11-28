@@ -417,6 +417,33 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 
 **Clarification C4, 2026-11-28 (found in M4):** Avro output with zstd on Python < 3.14 needs `backports.zstd` (fastavro uses the stdlib `compression.zstd` from 3.14). It's now part of the `zstd` extra, and `due run` fails before any request if it's missing. Packaging only, not breaking.
 
+**1.0 hardening notes, 2026-11-28 (test tiers).**
+- **New test tiers:**
+  - **contract** (`tests/contract/`, every PR): all 16 example connectors that need no key are replayed offline. The cassettes in `connectors/tests/cassettes/` were made with `due test record` (secrets redacted, PII hashed).
+  - **e2e** (`tests/e2e/`, every PR): the real `due` executable drives `init` → `validate` → `run` → `query`, then a source change → `run` → `diff` / `runs` / `report`, and a failed run fixed by `retry`. It runs against a local HTTP API.
+  - **perf** (`tests/perf/`, nightly in `live.yml`): 1M records under 200 MB, as NDJSON, as Parquet, and incremental with the key index.
+- **Security job in CI:**
+  - `bandit` 1.9.4: every finding was reviewed, and false positives are skipped in `[tool.bandit]` or marked `# nosec` with a reason.
+  - `pip-audit` 2.10.1 over the locked dependency set (all extras plus dev): no known vulnerabilities.
+- **Found by the e2e tier, fixed:**
+  - `due query "SELECT * …"` crashed with a traceback. DuckDB needs `pytz` for the lake's TIMESTAMPTZ columns, so `pytz` is now in the `query` extra.
+  - Errors while fetching results now come back as normal error messages instead of tracebacks.
+  - Query sessions use UTC, so timestamps print the same on every machine.
+- **Found by the perf tier, fixed:** ADR-003's memory design had not been built. The first 1M-record runs peaked at 325 MB (NDJSON) and 638 MB (Parquet). See the ADR-003 implementation notes for details:
+  - The new `SpillMap` moves dedup keys and key-index lookups to SQLite past a limit.
+  - Checkpoints write only new keys (0.9's single `seen.json` still resumes).
+  - The key index and the Parquet and Avro writers stream.
+  - Dedup values are compact, `engine.parquet_row_group_bytes` is honoured, and Parquet parts use Arrow's system allocator (scoped to the write).
+  - **Defaults changed** from measurement (not breaking): `dedup_memory_records` and `keyindex_memory_rows` 500k → 200k, `parquet_row_group_bytes` 64 MB → 16 MB (Arrow bytes).
+- **Found by the live tier, fixed:** a 429 whose `Retry-After` was longer than `retry_after_max` (NASA's `DEMO_KEY`: 5h 45m) was retried after each capped 15m wait. One request could hang for about 2½ hours. Now it fails in seconds with `RateLimitedError` (the wait and when to run again), and the live connector test skips in that case.
+- **Still open for 1.0:**
+  - the `keyindex_max_rows` warning (LLD §4.4) and `retry.stream_attempts`: both are settings that were never built;
+  - real S3 and ADLS e2e;
+  - the 5-minute first-run check on all three OSes;
+  - a recorded test of the report-poll source;
+  - the docs site, Docker image and CHANGELOG;
+  - the spec freeze and `due migrate`.
+
 **M8 notes, 2026-11-28.**
 - **`due ui`** (extra `ui`: Starlette, uvicorn, ruamel.yaml) serves one project on loopback only. A non-loopback `--host` is refused.
 - **Access control:**
@@ -554,4 +581,4 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 1. Rotate the leaked Slack webhook (D1).
 2. Create the new `due` GitHub repo (empty for now).
 3. ~~Design review~~ ✅ approved 2026-11-27, spec v1 frozen.
-4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅ · ~~M3 (sources, pagination, decoders, `due preview`)~~ ✅. ~~local NDJSON sink + `due run`~~ ✅. **Release 0.1 is feature-complete** (local `file://` lake). ~~M4 (cloud storage via fsspec, Parquet/CSV/Avro, delete detection, resume, `matrix_from`, retention, backfill, retry, crash suite)~~ ✅. **Release 0.3 is published as `due-extractor` 0.3.1** (it includes 0.1; `v0.3.0` was tagged but never published). ~~M5 (integrity checks and PII)~~ ✅ · ~~M6 (alerting and observability)~~ ✅. **Release 0.5 is published** (`due-extractor` 0.5.0). ~~M7 (developer UX)~~ ✅. **Release 0.7 is published** (`due-extractor` 0.7.0). ~~M8 (local UI)~~ ✅. **Release 0.9 is published** (`due-extractor` 0.9.0). **Next: 1.0 hardening** (full Phase 4 across tiers, docs site, spec format frozen).
+4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅ · ~~M3 (sources, pagination, decoders, `due preview`)~~ ✅. ~~local NDJSON sink + `due run`~~ ✅. **Release 0.1 is feature-complete** (local `file://` lake). ~~M4 (cloud storage via fsspec, Parquet/CSV/Avro, delete detection, resume, `matrix_from`, retention, backfill, retry, crash suite)~~ ✅. **Release 0.3 is published as `due-extractor` 0.3.1** (it includes 0.1; `v0.3.0` was tagged but never published). ~~M5 (integrity checks and PII)~~ ✅ · ~~M6 (alerting and observability)~~ ✅. **Release 0.5 is published** (`due-extractor` 0.5.0). ~~M7 (developer UX)~~ ✅. **Release 0.7 is published** (`due-extractor` 0.7.0). ~~M8 (local UI)~~ ✅. **Release 0.9 is published** (`due-extractor` 0.9.0). **1.0 hardening in progress:** ~~contract, e2e and perf test tiers, security scan~~ ✅ (with the memory fixes they forced). Next: the remaining Phase 4 items, then the docs site, Docker image and spec freeze.

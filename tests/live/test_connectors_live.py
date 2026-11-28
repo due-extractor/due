@@ -7,6 +7,7 @@ import os
 
 import pytest
 
+from due.errors import RateLimitedError
 from due.preview import preview
 from due.spec.loader import load_project
 from tests.conftest import CONNECTORS
@@ -40,7 +41,10 @@ def test_connector_live(selection: str, field: str, limit: int, needs: str | Non
     if needs and not os.environ.get(needs):
         pytest.skip(f"{needs} is not set")
     project = load_project(CONNECTORS, "dev")
-    result = asyncio.run(preview(project, selection, limit=limit))
+    try:
+        result = asyncio.run(preview(project, selection, limit=limit))
+    except RateLimitedError as exc:  # a shared quota (e.g. NASA's DEMO_KEY) is used up: not DUE's fault
+        pytest.skip(f"rate limited by the API for another {exc.wait:.0f}s")
     assert len(result.records) == limit, f"expected {limit} records, got {len(result.records)}"
     assert field in result.records[0], f"{field!r} not in {list(result.records[0])[:10]}"
     if selection == "dneonline.add":

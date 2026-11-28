@@ -49,6 +49,7 @@ from due.run.records import (
     record_key,
     stream_pii,
 )
+from due.run.spill import SpillMap, pack, unpack
 from due.secrets import SecretResolver
 from due.sources import Page, StreamExtractor
 from due.sources.window import Window
@@ -308,8 +309,9 @@ class _Work:
     """Mutable bookkeeping of one attempt."""
 
     counts: dict[str, int]
-    seen: dict[str, list[Any]]
+    seen: SpillMap  # dedup key -> pack(hash prefix, cursor); spills to SQLite (ADR-003)
     max_cursor: Any = None
+    seen_segments: list[str] = field(default_factory=list)
     fields: dict[str, set[str]] = field(default_factory=dict)
 
 
@@ -338,6 +340,7 @@ class UnitRunner:
         self.pii_template, self.pii = pii, pii
         self.hash_chars = int(builtin_defaults()["internal"]["lake"]["key_hash_chars"])
         self.spec_hash = spec_hash(stream)
+        self._spills: list[SpillMap] = []
 
     def resumable(self) -> bool:
         s = self.stream
@@ -374,6 +377,9 @@ class UnitRunner:
                 return await self._snapshot(unit, attempt, local, result)
             return await self._extract(unit, attempt, local, result, parents, resume)
         finally:
+            for spill in self._spills:  # an open SQLite file can't be deleted on Windows
+                spill.close()
+            self._spills.clear()
             shutil.rmtree(local, ignore_errors=True)
 
     def _uploader(self, attempt: str, kind: str) -> Callable[[PartInfo, Path], None]:
@@ -394,26 +400,35 @@ class UnitRunner:
         L, stream = self.layout, self.stream
         dest = stream.destination
         cp: dict[str, Any] = (resume or {}).get("checkpoint") or {}
+        group_bytes = int(self.project.project.engine.parquet_row_group_bytes)
         writer = PartWriter(
             local / "data",
             dest,
             on_part=self._uploader(attempt, "data"),
             parts=[PartInfo(**p) for p in cp.get("parts", [])],
+            row_group_bytes=group_bytes,
         )
         rejected = PartWriter(
             local / "rejected",
             dest,
             on_part=self._uploader(attempt, "rejected"),
             parts=[PartInfo(**p) for p in cp.get("rejected_parts", [])],
+            row_group_bytes=group_bytes,
         )
         inc = stream.incremental
-        index = KeyIndex.load(self.store, L.keys(unit.partition), unit.seq) if inc else None
+        engine = self.project.project.engine
+        index = None
+        if inc:
+            index_spill = SpillMap(engine.keyindex_memory_rows, local, "keyindex")
+            self._spills.append(index_spill)
+            index = KeyIndex.load(self.store, L.keys(unit.partition), unit.seq, index_spill)
         if index is not None and unit.kind == "explicit":
             self._index_stored_overlap(index, unit)
         cursor_kind = "int" if inc and inc.cursor_type == "int" else "iso8601"
         work = _Work(
             counts={**dict.fromkeys(_COUNTS, 0), **cp.get("counts", {})},
-            seen=self._load_seen(attempt) if resume else {},
+            seen=self._seen(local, attempt, cp if resume else None),
+            seen_segments=list(cp.get("seen_segments", [])) if resume else [],
             max_cursor=parse_cursor(cp["max_cursor"], cursor_kind)
             if cp.get("max_cursor") is not None
             else None,
@@ -493,8 +508,7 @@ class UnitRunner:
             result.error = "integrity check failed: " + "; ".join(f"{c.check}: {c.message}" for c in blocking)
             return result
         if index is not None:
-            for key, (short, cur) in work.seen.items():
-                index.remember(key, short, cur)
+            index.landed = work.seen  # streamed into the index file at commit, not copied
         watermark = self._new_watermark(unit, work.max_cursor)
         manifest["fields"] = [{"path": k, "types": sorted(v)} for k, v in sorted(work.fields.items())]
         result.superseded = self._commit(
@@ -536,7 +550,8 @@ class UnitRunner:
         digest = canonical_hash(record)
         short = digest[: self.hash_chars]
         dedup_key = key if key is not None else digest
-        previous = work.seen.get(dedup_key)
+        stored = work.seen.get(dedup_key)
+        previous = unpack(stored) if stored is not None else None
         if previous is not None and previous[0] == short:
             counts["deduped"] += 1
             return
@@ -544,7 +559,7 @@ class UnitRunner:
         if op == "skip":
             counts["skipped_overlap"] += 1
             return
-        work.seen[dedup_key] = [short, normalise(cursor)]
+        work.seen.put(dedup_key, pack(short, normalise(cursor)))
         if cursor is not None and (work.max_cursor is None or cursor > work.max_cursor):
             work.max_cursor = cursor
         for k, v in record.items():
@@ -604,9 +619,20 @@ class UnitRunner:
         """A staging marker that survives publishing, so recovery always finds the attempt."""
         self.store.write_json(f"{self.layout.staging(attempt)}/_attempt.json", {"attempt": attempt})
 
-    def _load_seen(self, attempt: str) -> dict[str, list[Any]]:
-        data = self.store.read_bytes(f"{self.layout.staging(attempt)}/seen.json")
-        return dict(json.loads(data)) if data else {}
+    def _seen(self, local: Path, attempt: str, checkpoint: dict[str, Any] | None) -> SpillMap:
+        """The attempt's dedup map; on resume, rebuilt from the checkpoint's segments in order."""
+        engine = self.project.project.engine
+        seen = SpillMap(engine.dedup_memory_records, local, "seen", track_dirty=self.resumable())
+        self._spills.append(seen)
+        if checkpoint is not None:
+            staged = self.layout.staging(attempt)
+            # `seen.json` is the single file that 0.9 and earlier wrote at every checkpoint
+            for name in ["seen.json", *checkpoint.get("seen_segments", [])]:
+                data = self.store.read_bytes(f"{staged}/{name}")
+                for key, value in (json.loads(data) if data else {}).items():
+                    seen.put(key, value)
+            seen.take_dirty()  # already saved
+        return seen
 
     def _checkpoint(
         self,
@@ -618,7 +644,11 @@ class UnitRunner:
         page: Page,
     ) -> None:
         staged = self.layout.staging(attempt)
-        self.store.write_bytes(f"{staged}/seen.json", json.dumps(work.seen, default=str).encode("utf-8"))
+        # only the keys added since the last checkpoint: each checkpoint costs O(new keys), not O(all)
+        segment = f"seen-{len(work.seen_segments)}.json"
+        added = json.dumps(work.seen.take_dirty(), default=str).encode("utf-8")
+        self.store.write_bytes(f"{staged}/{segment}", added)
+        work.seen_segments.append(segment)
         manifest["checkpoint"] = {
             "next": _parts_json(page.next_parts),
             "number": page.number,
@@ -626,6 +656,7 @@ class UnitRunner:
             "parts": [asdict(pi) for pi in writer.parts],
             "rejected_parts": [asdict(pi) for pi in rejected.parts],
             "max_cursor": normalise(work.max_cursor),
+            "seen_segments": list(work.seen_segments),
             "pii_flagged": dict(self.pii.flagged),
             "at": datetime.now(UTC).isoformat(),
         }
@@ -646,7 +677,12 @@ class UnitRunner:
         """Full key scan (LLD §4.5): lands only tombstones for keys gone since the last snapshot."""
         L, stream = self.layout, self.stream
         dest = stream.destination
-        writer = PartWriter(local / "data", dest, on_part=self._uploader(attempt, "data"))
+        writer = PartWriter(
+            local / "data",
+            dest,
+            on_part=self._uploader(attempt, "data"),
+            row_group_bytes=int(self.project.project.engine.parquet_row_group_bytes),
+        )
         manifest = self._manifest(unit, attempt)
         self.store.put_if_absent(L.manifest(attempt), manifest)
         self._mark(attempt)

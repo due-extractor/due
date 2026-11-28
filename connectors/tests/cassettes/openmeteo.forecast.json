@@ -1,0 +1,57 @@
+{
+ "format": 1,
+ "selection": "openmeteo.forecast",
+ "recorded_at": "2026-11-28T16:32:01.439227+00:00",
+ "due_version": "0.9.0",
+ "pages_cap": 2,
+ "pii_protected_records": 1,
+ "interactions": [
+  {
+   "request": {
+    "method": "GET",
+    "url": "https://api.open-meteo.com/v1/forecast?forecast_days=1&hourly=temperature_2m&latitude=12.97&longitude=77.59",
+    "body": ""
+   },
+   "response": {
+    "status": 200,
+    "headers": {
+     "date": "Sat, 28 Nov 2026 16:32:02 GMT",
+     "content-type": "application/json; charset=utf-8",
+     "connection": "keep-alive",
+     "x-ratelimit-cost": "1.0",
+     "x-ratelimit-limit": "600.0",
+     "x-ratelimit-remaining": "599.0",
+     "x-ratelimit-reset": "1795883524",
+     "x-ratelimit-window": "60"
+    },
+    "encoding": "text",
+    "body": "{\"latitude\": 12.970123, \"longitude\": 77.56364, \"generationtime_ms\": 0.027298927307128906, \"utc_offset_seconds\": 0, \"timezone\": \"GMT\", \"timezone_abbreviation\": \"GMT\", \"elevation\": 914.0, \"hourly_units\": {\"time\": \"iso8601\", \"temperature_2m\": \"°C\"}, \"hourly\": {\"time\": [\"2026-11-28T00:00\", \"2026-11-28T01:00\", \"2026-11-28T02:00\", \"2026-11-28T03:00\", \"2026-11-28T04:00\", \"2026-11-28T05:00\", \"2026-11-28T06:00\", \"2026-11-28T07:00\", \"2026-11-28T08:00\", \"2026-11-28T09:00\", \"2026-11-28T10:00\", \"2026-11-28T11:00\", \"2026-11-28T12:00\", \"2026-11-28T13:00\", \"2026-11-28T14:00\", \"2026-11-28T15:00\", \"2026-11-28T16:00\", \"2026-11-28T17:00\", \"2026-11-28T18:00\", \"2026-11-28T19:00\", \"2026-11-28T20:00\", \"2026-11-28T21:00\", \"2026-11-28T22:00\", \"2026-11-28T23:00\"], \"temperature_2m\": [20.1, 19.6, 20.3, 22.0, 23.3, 25.0, 26.5, 27.3, 28.0, 28.2, 27.8, 27.2, 26.5, 24.9, 23.7, 22.5, 21.6, 20.5, 20.1, 20.5, 20.4, 20.3, 19.9, 19.6]}}"
+   }
+  }
+ ],
+ "expect": {
+  "records": 1,
+  "pages": 1,
+  "more_pages": false,
+  "first_key": null,
+  "last_key": null,
+  "fields": [
+   "elevation",
+   "generationtime_ms",
+   "hourly",
+   "hourly_units",
+   "latitude",
+   "longitude",
+   "timezone",
+   "timezone_abbreviation",
+   "utc_offset_seconds"
+  ],
+  "missing_primary_key": 0,
+  "missing_cursor": 0,
+  "integrity": {
+   "min_records": "pass",
+   "volume_collapse": "skipped",
+   "max_rejected_ratio": "pass"
+  }
+ }
+}

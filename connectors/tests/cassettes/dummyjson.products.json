@@ -1,0 +1,100 @@
+{
+ "format": 1,
+ "selection": "dummyjson.products",
+ "recorded_at": "2026-11-28T16:31:27.147130+00:00",
+ "due_version": "0.9.0",
+ "pages_cap": 2,
+ "pii_protected_records": 100,
+ "interactions": [
+  {
+   "request": {
+    "method": "GET",
+    "url": "https://dummyjson.com/products?limit=50&select=title%2Cprice%2Ccategory%2Cstock&skip=0",
+    "body": ""
+   },
+   "response": {
+    "status": 200,
+    "headers": {
+     "date": "Sat, 28 Nov 2026 16:31:28 GMT",
+     "content-type": "application/json; charset=utf-8",
+     "connection": "keep-alive",
+     "access-control-allow-credentials": "true",
+     "nel": "{\"report_to\":\"cf-nel\",\"success_fraction\":0.0,\"max_age\":604800}",
+     "etag": "W/\"1075-aSEXJQs7b9Dr+7okZlUSHsYv3yA\"",
+     "strict-transport-security": "max-age=15552000; includeSubDomains",
+     "vary": "Origin, Accept-Encoding",
+     "x-content-type-options": "nosniff",
+     "x-dns-prefetch-control": "off",
+     "x-download-options": "noopen",
+     "x-frame-options": "SAMEORIGIN",
+     "x-ratelimit-limit": "100",
+     "x-ratelimit-remaining": "99",
+     "x-ratelimit-reset": "1795883498",
+     "x-xss-protection": "1; mode=block",
+     "cf-cache-status": "DYNAMIC",
+     "report-to": "{\"group\":\"cf-nel\",\"max_age\":604800,\"endpoints\":[{\"url\":\"https://a.nel.cloudflare.com/report/v4?s=7cU7lLkxaVSDjCv0S%2F7ksyFHdtnqDv53hQLpc9FOMJ1LOHm5BRLQE2zDRhGQ2QIJ16ai8XKtS69Np8u0B1NTWLz39JK25pyEZRr6M%2FgjbbNcIDdlHhyell9Wu%2B6vPX58QG4UGYN3K5VNqglG\"}]}",
+     "server": "cloudflare",
+     "cf-ray": "a61ac3579ccf89c7-MRS"
+    },
+    "encoding": "text",
+    "body": "{\"products\": [{\"id\": 1, \"title\": \"Essence Mascara Lash Princess\", \"price\": 9.99, \"category\": \"beauty\", \"stock\": 99}, {\"id\": 2, \"title\": \"Eyeshadow Palette with Mirror\", \"price\": 19.99, \"category\": \"beauty\", \"stock\": 34}, {\"id\": 3, \"title\": \"Powder Canister\", \"price\": 14.99, \"category\": \"beauty\", \"stock\": 89}, {\"id\": 4, \"title\": \"Red Lipstick\", \"price\": 12.99, \"category\": \"beauty\", \"stock\": 91}, {\"id\": 5, \"title\": \"Red Nail Polish\", \"price\": 8.99, \"category\": \"beauty\", \"stock\": 79}, {\"id\": 6, \"title\": \"Calvin Klein CK One\", \"price\": 49.99, \"category\": \"fragrances\", \"stock\": 29}, {\"id\": 7, \"title\": \"Chanel Coco Noir Eau De\", \"price\": 129.99, \"category\": \"fragrances\", \"stock\": 58}, {\"id\": 8, \"title\": \"Dior J'adore\", \"price\": 89.99, \"category\": \"fragrances\", \"stock\": 98}, {\"id\": 9, \"title\": \"Dolce Shine Eau de\", \"price\": 69.99, \"category\": \"fragrances\", \"stock\": 4}, {\"id\": 10, \"title\": \"Gucci Bloom Eau de\", \"price\": 79.99, \"category\": \"fragrances\", \"stock\": 91}, {\"id\": 11, \"title\": \"Annibale Colombo Bed\", \"price\": 1899.99, \"category\": \"furniture\", \"stock\": 88}, {\"id\": 12, \"title\": \"Annibale Colombo Sofa\", \"price\": 2499.99, \"category\": \"furniture\", \"stock\": 60}, {\"id\": 13, \"title\": \"Bedside Table African Cherry\", \"price\": 299.99, \"category\": \"furniture\", \"stock\": 64}, {\"id\": 14, \"title\": \"Knoll Saarinen Executive Conference Chair\", \"price\": 499.99, \"category\": \"furniture\", \"stock\": 26}, {\"id\": 15, \"title\": \"Wooden Bathroom Sink With Mirror\", \"price\": 799.99, \"category\": \"furniture\", \"stock\": 7}, {\"id\": 16, \"title\": \"Apple\", \"price\": 1.99, \"category\": \"groceries\", \"stock\": 8}, {\"id\": 17, \"title\": \"Beef Steak\", \"price\": 12.99, \"category\": \"groceries\", \"stock\": 86}, {\"id\": 18, \"title\": \"Cat Food\", \"price\": 8.99, \"category\": \"groceries\", \"stock\": 46}, {\"id\": 19, \"title\": \"Chicken Meat\", \"price\": 9.99, \"category\": \"groceries\", \"stock\": 97}, {\"id\": 20, \"title\": \"Cooking Oil\", \"price\": 4.99, \"category\": \"groceries\", \"stock\": 10}, {\"id\": 21, \"title\": \"Cucumber\", \"price\": 1.49, \"category\": \"groceries\", \"stock\": 84}, {\"id\": 22, \"title\": \"Dog Food\", \"price\": 10.99, \"category\": \"groceries\", \"stock\": 71}, {\"id\": 23, \"title\": \"Eggs\", \"price\": 2.99, \"category\": \"groceries\", \"stock\": 9}, {\"id\": 24, \"title\": \"Fish Steak\", \"price\": 14.99, \"category\": \"groceries\", \"stock\": 74}, {\"id\": 25, \"title\": \"Green Bell Pepper\", \"price\": 1.29, \"category\": \"groceries\", \"stock\": 33}, {\"id\": 26, \"title\": \"Green Chili Pepper\", \"price\": 0.99, \"category\": \"groceries\", \"stock\": 3}, {\"id\": 27, \"title\": \"Honey Jar\", \"price\": 6.99, \"category\": \"groceries\", \"stock\": 34}, {\"id\": 28, \"title\": \"Ice Cream\", \"price\": 5.49, \"category\": \"groceries\", \"stock\": 27}, {\"id\": 29, \"title\": \"Juice\", \"price\": 3.99, \"category\": \"groceries\", \"stock\": 50}, {\"id\": 30, \"title\": \"Kiwi\", \"price\": 2.49, \"category\": \"groceries\", \"stock\": 99}, {\"id\": 31, \"title\": \"Lemon\", \"price\": 0.79, \"category\": \"groceries\", \"stock\": 31}, {\"id\": 32, \"title\": \"Milk\", \"price\": 3.49, \"category\": \"groceries\", \"stock\": 27}, {\"id\": 33, \"title\": \"Mulberry\", \"price\": 4.99, \"category\": \"groceries\", \"stock\": 99}, {\"id\": 34, \"title\": \"Nescafe Coffee\", \"price\": 7.99, \"category\": \"groceries\", \"stock\": 57}, {\"id\": 35, \"title\": \"Potatoes\", \"price\": 2.29, \"category\": \"groceries\", \"stock\": 13}, {\"id\": 36, \"title\": \"Protein Powder\", \"price\": 19.99, \"category\": \"groceries\", \"stock\": 80}, {\"id\": 37, \"title\": \"Red Onions\", \"price\": 1.99, \"category\": \"groceries\", \"stock\": 82}, {\"id\": 38, \"title\": \"Rice\", \"price\": 5.99, \"category\": \"groceries\", \"stock\": 59}, {\"id\": 39, \"title\": \"Soft Drinks\", \"price\": 1.99, \"category\": \"groceries\", \"stock\": 53}, {\"id\": 40, \"title\": \"Strawberry\", \"price\": 3.99, \"category\": \"groceries\", \"stock\": 46}, {\"id\": 41, \"title\": \"Tissue Paper Box\", \"price\": 2.49, \"category\": \"groceries\", \"stock\": 86}, {\"id\": 42, \"title\": \"Water\", \"price\": 0.99, \"category\": \"groceries\", \"stock\": 53}, {\"id\": 43, \"title\": \"Decoration Swing\", \"price\": 59.99, \"category\": \"home-decoration\", \"stock\": 47}, {\"id\": 44, \"title\": \"Family Tree Photo Frame\", \"price\": 29.99, \"category\": \"home-decoration\", \"stock\": 77}, {\"id\": 45, \"title\": \"House Showpiece Plant\", \"price\": 39.99, \"category\": \"home-decoration\", \"stock\": 28}, {\"id\": 46, \"title\": \"Plant Pot\", \"price\": 14.99, \"category\": \"home-decoration\", \"stock\": 59}, {\"id\": 47, \"title\": \"Table Lamp\", \"price\": 49.99, \"category\": \"home-decoration\", \"stock\": 9}, {\"id\": 48, \"title\": \"Bamboo Spatula\", \"price\": 7.99, \"category\": \"kitchen-accessories\", \"stock\": 37}, {\"id\": 49, \"title\": \"Black Aluminium Cup\", \"price\": 5.99, \"category\": \"kitchen-accessories\", \"stock\": 75}, {\"id\": 50, \"title\": \"Black Whisk\", \"price\": 9.99, \"category\": \"kitchen-accessories\", \"stock\": 73}], \"total\": 194, \"skip\": 0, \"limit\": 50}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "https://dummyjson.com/products?limit=50&select=title%2Cprice%2Ccategory%2Cstock&skip=50",
+    "body": ""
+   },
+   "response": {
+    "status": 200,
+    "headers": {
+     "date": "Sat, 28 Nov 2026 16:31:28 GMT",
+     "content-type": "application/json; charset=utf-8",
+     "connection": "keep-alive",
+     "access-control-allow-credentials": "true",
+     "nel": "{\"report_to\":\"cf-nel\",\"success_fraction\":0.0,\"max_age\":604800}",
+     "etag": "W/\"1241-Pvw7wvch3BVwAQdScoCZ2rKx5bc\"",
+     "strict-transport-security": "max-age=15552000; includeSubDomains",
+     "vary": "Origin, Accept-Encoding",
+     "x-content-type-options": "nosniff",
+     "x-dns-prefetch-control": "off",
+     "x-download-options": "noopen",
+     "x-frame-options": "SAMEORIGIN",
+     "x-ratelimit-limit": "100",
+     "x-ratelimit-remaining": "98",
+     "x-ratelimit-reset": "1795883498",
+     "x-xss-protection": "1; mode=block",
+     "cf-cache-status": "DYNAMIC",
+     "report-to": "{\"group\":\"cf-nel\",\"max_age\":604800,\"endpoints\":[{\"url\":\"https://a.nel.cloudflare.com/report/v4?s=mcBTHwcsqRQVO41KDja13LFbrtHEZA8wpFMurkxEfArAXmg6zengD0AVxmKTfp0DZ2conCnhQhLiDGEKU%2BWdGC%2Fs%2BNDW8Lp68G4PJiJN%2FEK8XYodW69LB%2B9MWd8kM9IGyavkmNdq%2FdP%2BtRku\"}]}",
+     "server": "cloudflare",
+     "cf-ray": "a61ac3594add89c7-MRS"
+    },
+    "encoding": "text",
+    "body": "{\"products\": [{\"id\": 51, \"title\": \"Boxed Blender\", \"price\": 39.99, \"category\": \"kitchen-accessories\", \"stock\": 9}, {\"id\": 52, \"title\": \"Carbon Steel Wok\", \"price\": 29.99, \"category\": \"kitchen-accessories\", \"stock\": 40}, {\"id\": 53, \"title\": \"Chopping Board\", \"price\": 12.99, \"category\": \"kitchen-accessories\", \"stock\": 14}, {\"id\": 54, \"title\": \"Citrus Squeezer Yellow\", \"price\": 8.99, \"category\": \"kitchen-accessories\", \"stock\": 22}, {\"id\": 55, \"title\": \"Egg Slicer\", \"price\": 6.99, \"category\": \"kitchen-accessories\", \"stock\": 40}, {\"id\": 56, \"title\": \"Electric Stove\", \"price\": 49.99, \"category\": \"kitchen-accessories\", \"stock\": 21}, {\"id\": 57, \"title\": \"Fine Mesh Strainer\", \"price\": 9.99, \"category\": \"kitchen-accessories\", \"stock\": 85}, {\"id\": 58, \"title\": \"Fork\", \"price\": 3.99, \"category\": \"kitchen-accessories\", \"stock\": 7}, {\"id\": 59, \"title\": \"Glass\", \"price\": 4.99, \"category\": \"kitchen-accessories\", \"stock\": 46}, {\"id\": 60, \"title\": \"Grater Black\", \"price\": 10.99, \"category\": \"kitchen-accessories\", \"stock\": 84}, {\"id\": 61, \"title\": \"Hand Blender\", \"price\": 34.99, \"category\": \"kitchen-accessories\", \"stock\": 84}, {\"id\": 62, \"title\": \"Ice Cube Tray\", \"price\": 5.99, \"category\": \"kitchen-accessories\", \"stock\": 13}, {\"id\": 63, \"title\": \"Kitchen Sieve\", \"price\": 7.99, \"category\": \"kitchen-accessories\", \"stock\": 68}, {\"id\": 64, \"title\": \"Knife\", \"price\": 14.99, \"category\": \"kitchen-accessories\", \"stock\": 7}, {\"id\": 65, \"title\": \"Lunch Box\", \"price\": 12.99, \"category\": \"kitchen-accessories\", \"stock\": 94}, {\"id\": 66, \"title\": \"Microwave Oven\", \"price\": 89.99, \"category\": \"kitchen-accessories\", \"stock\": 59}, {\"id\": 67, \"title\": \"Mug Tree Stand\", \"price\": 15.99, \"category\": \"kitchen-accessories\", \"stock\": 88}, {\"id\": 68, \"title\": \"Pan\", \"price\": 24.99, \"category\": \"kitchen-accessories\", \"stock\": 90}, {\"id\": 69, \"title\": \"Plate\", \"price\": 3.99, \"category\": \"kitchen-accessories\", \"stock\": 66}, {\"id\": 70, \"title\": \"Red Tongs\", \"price\": 6.99, \"category\": \"kitchen-accessories\", \"stock\": 82}, {\"id\": 71, \"title\": \"Silver Pot With Glass Cap\", \"price\": 39.99, \"category\": \"kitchen-accessories\", \"stock\": 40}, {\"id\": 72, \"title\": \"Slotted Turner\", \"price\": 8.99, \"category\": \"kitchen-accessories\", \"stock\": 88}, {\"id\": 73, \"title\": \"Spice Rack\", \"price\": 19.99, \"category\": \"kitchen-accessories\", \"stock\": 79}, {\"id\": 74, \"title\": \"Spoon\", \"price\": 4.99, \"category\": \"kitchen-accessories\", \"stock\": 59}, {\"id\": 75, \"title\": \"Tray\", \"price\": 16.99, \"category\": \"kitchen-accessories\", \"stock\": 71}, {\"id\": 76, \"title\": \"Wooden Rolling Pin\", \"price\": 11.99, \"category\": \"kitchen-accessories\", \"stock\": 80}, {\"id\": 77, \"title\": \"Yellow Peeler\", \"price\": 5.99, \"category\": \"kitchen-accessories\", \"stock\": 35}, {\"id\": 78, \"title\": \"Apple MacBook Pro 14 Inch Space Grey\", \"price\": 1999.99, \"category\": \"laptops\", \"stock\": 24}, {\"id\": 79, \"title\": \"Asus Zenbook Pro Dual Screen Laptop\", \"price\": 1799.99, \"category\": \"laptops\", \"stock\": 45}, {\"id\": 80, \"title\": \"Huawei Matebook X Pro\", \"price\": 1399.99, \"category\": \"laptops\", \"stock\": 75}, {\"id\": 81, \"title\": \"Lenovo Yoga 920\", \"price\": 1099.99, \"category\": \"laptops\", \"stock\": 40}, {\"id\": 82, \"title\": \"New DELL XPS 13 9300 Laptop\", \"price\": 1499.99, \"category\": \"laptops\", \"stock\": 74}, {\"id\": 83, \"title\": \"Blue & Black Check Shirt\", \"price\": 29.99, \"category\": \"mens-shirts\", \"stock\": 38}, {\"id\": 84, \"title\": \"Gigabyte Aorus Men Tshirt\", \"price\": 24.99, \"category\": \"mens-shirts\", \"stock\": 90}, {\"id\": 85, \"title\": \"Man Plaid Shirt\", \"price\": 34.99, \"category\": \"mens-shirts\", \"stock\": 82}, {\"id\": 86, \"title\": \"Man Short Sleeve Shirt\", \"price\": 19.99, \"category\": \"mens-shirts\", \"stock\": 2}, {\"id\": 87, \"title\": \"Men Check Shirt\", \"price\": 27.99, \"category\": \"mens-shirts\", \"stock\": 95}, {\"id\": 88, \"title\": \"Nike Air Jordan 1 Red And Black\", \"price\": 149.99, \"category\": \"mens-shoes\", \"stock\": 7}, {\"id\": 89, \"title\": \"Nike Baseball Cleats\", \"price\": 79.99, \"category\": \"mens-shoes\", \"stock\": 12}, {\"id\": 90, \"title\": \"Puma Future Rider Trainers\", \"price\": 89.99, \"category\": \"mens-shoes\", \"stock\": 90}, {\"id\": 91, \"title\": \"Sports Sneakers Off White & Red\", \"price\": 119.99, \"category\": \"mens-shoes\", \"stock\": 17}, {\"id\": 92, \"title\": \"Sports Sneakers Off White Red\", \"price\": 109.99, \"category\": \"mens-shoes\", \"stock\": 62}, {\"id\": 93, \"title\": \"Brown Leather Belt Watch\", \"price\": 89.99, \"category\": \"mens-watches\", \"stock\": 32}, {\"id\": 94, \"title\": \"Longines Master Collection\", \"price\": 1499.99, \"category\": \"mens-watches\", \"stock\": 100}, {\"id\": 95, \"title\": \"Rolex Cellini Date Black Dial\", \"price\": 8999.99, \"category\": \"mens-watches\", \"stock\": 40}, {\"id\": 96, \"title\": \"Rolex Cellini Moonphase\", \"price\": 12999.99, \"category\": \"mens-watches\", \"stock\": 36}, {\"id\": 97, \"title\": \"Rolex Datejust\", \"price\": 10999.99, \"category\": \"mens-watches\", \"stock\": 86}, {\"id\": 98, \"title\": \"Rolex Submariner Watch\", \"price\": 13999.99, \"category\": \"mens-watches\", \"stock\": 55}, {\"id\": 99, \"title\": \"Amazon Echo Plus\", \"price\": 99.99, \"category\": \"mobile-accessories\", \"stock\": 61}, {\"id\": 100, \"title\": \"Apple Airpods\", \"price\": 129.99, \"category\": \"mobile-accessories\", \"stock\": 67}], \"total\": 194, \"skip\": 50, \"limit\": 50}"
+   }
+  }
+ ],
+ "expect": {
+  "records": 100,
+  "pages": 2,
+  "more_pages": true,
+  "first_key": "1",
+  "last_key": "100",
+  "fields": [
+   "category",
+   "id",
+   "price",
+   "stock",
+   "title"
+  ],
+  "missing_primary_key": 0,
+  "missing_cursor": 0,
+  "integrity": {
+   "reconcile_total": "skipped",
+   "min_records": "pass",
+   "volume_collapse": "skipped",
+   "max_rejected_ratio": "pass"
+  }
+ }
+}

@@ -46,6 +46,19 @@ def parse_reset(value: str | None, now_wall: float) -> float | None:
     return max(0.0, raw - now_wall) if raw > _RESET_EPOCH_THRESHOLD else max(0.0, raw)
 
 
+def requested_wait(headers: Any, now_wall: float) -> float | None:
+    """What the server asked for, uncapped: `Retry-After`, else the time until `X-RateLimit-Reset`
+    when no requests remain (GitHub's style). None when the response says nothing."""
+    retry_after = parse_retry_after(headers.get("retry-after"), now_wall)
+    if retry_after is not None:
+        return retry_after
+    try:
+        exhausted = float(headers.get("x-ratelimit-remaining", "nan")) <= 0
+    except ValueError:
+        return None
+    return parse_reset(headers.get("x-ratelimit-reset"), now_wall) if exhausted else None
+
+
 @dataclass
 class RateLimiter:
     """Async token bucket (`rate` tokens/second, `burst` capacity) with a shared hold-until time."""
@@ -124,5 +137,6 @@ class RateLimiter:
         if not candidates:
             return None
         wait = max(candidates)
-        self.hold(wait)
-        return min(wait, self.max_wait)
+        if wait <= self.max_wait:  # a longer wait is refused by the client (RateLimitedError), not held
+            self.hold(wait)
+        return wait

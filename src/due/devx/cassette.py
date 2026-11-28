@@ -261,7 +261,8 @@ def _protect_pii(
             continue
         try:
             records = select_json(body, stream.records)
-        except Exception:  # an unexpected shape: leave the body as recorded
+        # not a records page, so there are no records to protect (bandit B112)
+        except Exception:  # nosec B112
             continue
         rows = records if isinstance(records, list) else [records]
         for row in rows:

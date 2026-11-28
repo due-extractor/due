@@ -42,7 +42,7 @@ xml = ["lxml>=5.2"]
 http2 = ["httpx[http2]>=0.27"]
 excel = ["openpyxl>=3.1"]
 zstd = ["zstandard>=0.22", "backports.zstd>=1.0; python_version < '3.14'"]
-query = ["duckdb>=1.0"]
+query = ["duckdb>=1.0", "pytz>=2024.1"]  # DuckDB returns TIMESTAMPTZ values through pytz
 ui = ["starlette>=0.38", "uvicorn>=0.30", "ruamel.yaml>=0.18"]
 keyring = ["keyring>=25"]
 secrets-aws = ["boto3>=1.34"]
@@ -76,6 +76,7 @@ dev = [
     "zstandard>=0.22",
     "backports.zstd>=1.0; python_version < '3.14'",
     "duckdb>=1.0",  # due query
+    "pytz>=2024.1",  # DuckDB needs it for TIMESTAMPTZ columns (the lake's _due_extracted_at)
     "starlette>=0.38",  # due ui
     "uvicorn>=0.30",
     "ruamel.yaml>=0.18",
@@ -112,8 +113,13 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q --strict-markers -m 'not live'"  # live tests: pytest -m live
-markers = ["live: hits real public APIs (nightly / on demand)"]
+addopts = "-q --strict-markers -m 'not live and not perf'"  # live: pytest -m live; perf: pytest -m perf
+markers = [
+    "live: hits real public APIs (nightly / on demand)",
+    "contract: replays recorded real API responses offline (every PR)",
+    "e2e: whole workflows through the CLI, offline (every PR)",
+    "perf: memory and throughput budgets (pytest -m perf)",
+]
 
 [tool.coverage.run]
 source = ["due"]
@@ -123,3 +129,10 @@ branch = true
 fail_under = 85
 show_missing = true
 skip_covered = true
+
+[tool.bandit]
+# Security scan (plan §8 Phase 4): `uvx bandit@1.9.4 -c pyproject.toml -r src`.
+# Codebase-wide false positives are skipped here; one-off ones carry `# nosec <id>` with a reason.
+# B101 asserts narrow types after validation (none guards security) · B105 flags string compares
+# like `== "keyring"` · B311 random is only retry jitter · B404 subprocess is always a list, no shell.
+skips = ["B101", "B105", "B311", "B404"]
