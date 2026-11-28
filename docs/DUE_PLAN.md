@@ -350,7 +350,7 @@ All APIs below responded on 2026-11-27.
   - an **idempotency test suite** that kills runs at every commit step and asserts G1–G7
 - **M5. Integrity and PII** ✅ (2026-11-28; checked on all 17 real connectors, Windows and Linux): pagination integrity, required key and cursor fields, `reconcile_total`, `min_records`, `volume_collapse`, `max_rejected_ratio`, PII detection and actions.
 - **M6. Alerting and observability** ✅ (2026-11-28; delivery tested over real HTTP, while Slack, Teams, PagerDuty and SMTP are checked by payload and protocol only): 7 channels, alert rules and throttling, JSON logs, HTML report, OTel and OpenLineage, `due runs`.
-- **M7. Developer UX:** `init` (URL/curl/HAR/Postman/OpenAPI), `doctor`, `test`, `plan`, `preview`, `discover`, `query`, `diff`, `state`, `schedule`.
+- **M7. Developer UX** ✅ (2026-11-28; every command run against real APIs on Windows and Linux, while `schedule add` is tested with mocks and dry runs only): `init` (URL/curl/HAR/Postman/OpenAPI), `doctor`, `test`, `plan`, `preview`, `discover`, `query`, `diff`, `state`, `schedule`.
 - **M8. Local UI:** `due ui` with spec builder, live preview, integrity and PII, alerts, destination and schedule screens.
 
 ### Staged releases (approved 2026-11-27)
@@ -361,7 +361,7 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 | **0.1** ✅ built 2026-11-28 (never tagged separately; included in 0.3) | M1–M3 + a minimal local sink (NDJSON, commit protocol) | Extracting any supported API to local disk from YAML |
 | **0.3** ✅ `v0.3.1` on PyPI as `due-extractor`, 2026-11-28 (`v0.3.0` was tagged but never published) | M4: S3/GCS/ADLS, all formats, CDC, rerun guarantees G1–G7, locking, retention, `due retry` | Production-safe incremental loads to a cloud lake |
 | **0.5** ✅ `v0.5.0` on PyPI as `due-extractor`, 2026-11-28 | M5 + M6: integrity checks, PII, alerting, HTML report | Trusted, monitored extraction |
-| **0.7** | M7: `init`, `doctor`, `test`, `plan`, `preview`, `query`, `diff`, `schedule` | Fast setup and easy maintenance |
+| **0.7** ✅ built 2026-11-28 (not yet tagged or published) | M7: `init`, `doctor`, `test`, `plan`, `preview`, `query`, `diff`, `schedule` | Fast setup and easy maintenance |
 | **0.9** | M8: `due ui` | No-code users; v1 feature-complete beta |
 | **1.0** | Hardening: full Phase 4 across all tiers, docs site, spec format frozen | Stable public release |
 
@@ -416,6 +416,29 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
   - Param defaults are used when the variable isn't set.
 
 **Clarification C4, 2026-11-28 (found in M4):** Avro output with zstd on Python < 3.14 needs `backports.zstd` (fastavro uses the stdlib `compression.zstd` from 3.14). It's now part of the `zstd` extra, and `due run` fails before any request if it's missing. Packaging only, not breaking.
+
+**M7 notes, 2026-11-28.**
+- **`due init`:** drafts a commented source file from a URL, a curl command, a HAR file, a Postman collection or an OpenAPI 3 / Swagger 2 document.
+  - **Credentials** found in the input become `${NAME}` placeholders, with a `params:` hint. The real value is used only in memory, for the optional probe request.
+  - **Suggestions:** records selector, pagination, primary key, an incremental cursor (as a comment), and PII rules.
+  - Every draft passes `due validate`.
+- **`due doctor`** runs live checks: auth, records, key and cursor present, pagination ends (up to a cap), page overlap, stable order (page 1 requested twice), rate headroom from rate-limit headers, and the reported total.
+- **`due discover`** inventories fields and types and suggests `primary_key`, cursor and PII rules.
+- **`due plan`** estimates requests and time from the last committed run of each unit.
+- **`due test record|replay`:**
+  - **Cassettes** (`tests/cassettes/<source>.<stream>.json`) hold the responses with credentials redacted, and with the project's PII policy applied to the recorded records.
+  - **Expectations:** record and page counts, first and last keys, the field set, key and cursor presence, and integrity statuses.
+  - **Replay** runs at the recording time, so dated parameters and windows match, and gives unset `${NAME}` values a stand-in, so CI needs no secrets.
+- **`due query`** creates DuckDB views `<source>__<stream>` (all current attempts) and `__latest` (newest version per key, deletes excluded; or the newest window for full refreshes). `--latest` makes the plain names show the latest views. Cloud lakes are downloaded to a temp folder first, and Avro is read through Arrow.
+- **`due diff`** compares two runs' attempts by primary key (added, removed, changed) and reads superseded attempts from `_due/trash/` until they're pruned.
+- **`due schedule`:**
+  - `add`, `list` and `remove` manage only DUE's own entries: a crontab block between markers, or a Task Scheduler task under `\DUE\`, with cron translated to `schtasks` options and unsupported shapes refused.
+  - `export` writes GitHub Actions, Airflow, Cloud Run + Cloud Scheduler, or EventBridge Scheduler templates.
+- **Found while testing on real data, fixed:**
+  - Cassettes stored raw responses, including real-looking emails and card numbers from dummyjson, and they're meant to be committed. The PII policy is now applied before writing.
+  - Replay of a stream with dated parameters would have failed the day after recording. Time is now frozen at the recording time.
+  - Rich markup broke `schedule add --dry-run` output.
+- **Dependency:** DuckDB is in the dev group, pinned to 2.0.0. The newer 2.0.1 was only 8 days old.
 
 **M6 notes, 2026-11-28.**
 - **Events:** every run produces the LLD §4.10 events.
@@ -494,4 +517,4 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 1. Rotate the leaked Slack webhook (D1).
 2. Create the new `due` GitHub repo (empty for now).
 3. ~~Design review~~ ✅ approved 2026-11-27, spec v1 frozen.
-4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅ · ~~M3 (sources, pagination, decoders, `due preview`)~~ ✅. ~~local NDJSON sink + `due run`~~ ✅. **Release 0.1 is feature-complete** (local `file://` lake). ~~M4 (cloud storage via fsspec, Parquet/CSV/Avro, delete detection, resume, `matrix_from`, retention, backfill, retry, crash suite)~~ ✅. **Release 0.3 is published as `due-extractor` 0.3.1** (it includes 0.1; `v0.3.0` was tagged but never published). ~~M5 (integrity checks and PII)~~ ✅ · ~~M6 (alerting and observability)~~ ✅. **Release 0.5 is published** (`due-extractor` 0.5.0). **Next: M7** (developer UX).
+4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅ · ~~M3 (sources, pagination, decoders, `due preview`)~~ ✅. ~~local NDJSON sink + `due run`~~ ✅. **Release 0.1 is feature-complete** (local `file://` lake). ~~M4 (cloud storage via fsspec, Parquet/CSV/Avro, delete detection, resume, `matrix_from`, retention, backfill, retry, crash suite)~~ ✅. **Release 0.3 is published as `due-extractor` 0.3.1** (it includes 0.1; `v0.3.0` was tagged but never published). ~~M5 (integrity checks and PII)~~ ✅ · ~~M6 (alerting and observability)~~ ✅. **Release 0.5 is published** (`due-extractor` 0.5.0). ~~M7 (developer UX)~~ ✅. **Release 0.7 is feature-complete** (not yet published). **Next: M8** (local UI).

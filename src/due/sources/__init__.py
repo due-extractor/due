@@ -45,6 +45,8 @@ class Page:
     """The API's own total, on the last page of a pagination sequence (integrity.reconcile_total)."""
     total_kind: str = "records"
     """What `reported_total` counts: records, or pages (from a paginator's total_pages_path)."""
+    headers: Mapping[str, str] | None = None
+    """Response headers (rate-limit headroom for `due doctor`)."""
 
 
 def _json_body(response: httpx.Response) -> Any:
@@ -188,6 +190,7 @@ class StreamExtractor:
                 next_parts=nxt,
                 reported_total=total,
                 total_kind=kind,
+                headers=dict(fetched.response.headers),
             )
             parts = nxt
 

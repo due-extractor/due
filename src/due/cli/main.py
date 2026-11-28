@@ -738,3 +738,7 @@ def run() -> None:
             show()
             sys.exit(code)
         raise
+
+
+# M7 developer commands register themselves on `app` (kept in their own module)
+from due.cli import devx as _devx  # noqa: E402, F401

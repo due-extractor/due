@@ -66,6 +66,14 @@
 - **`observe.log_format: json`** prints one JSON event per line for log shippers.
 - **OpenLineage** run events and **OpenTelemetry** metrics (the `otel` extra), both optional.
 
+**M7 (developer tools) is built**, so **release 0.7 is feature-complete** (not yet published):
+- **`due init --from-url | --from-curl | --from-har | --from-postman | --from-openapi`** drafts a source file. It suggests records, pagination, key, cursor and PII rules. Credentials become `${NAME}` placeholders.
+- **`due doctor`** checks a stream against the live API: auth, pagination ends, page overlap, sort stability and rate headroom. **`due discover`** lists fields and suggests key, cursor and PII rules.
+- **`due plan`** shows what a run will do and roughly how many requests it will take.
+- **`due test record` / `due test replay`** records real responses once (secrets redacted, PII protected) and replays them offline in CI with assertions.
+- **`due query "SQL"`** runs DuckDB over the lake's current data (`<source>__<stream>` and `…__latest` views). **`due diff RUN_A RUN_B`** compares two runs row by row.
+- **`due schedule add|list|remove`** registers runs with cron or Windows Task Scheduler. **`due schedule export --to github-actions|airflow|cloud-scheduler|eventbridge`** writes a template.
+
 ## Install
 ```powershell
 pipx install "due-extractor[parquet]"     # or: uv tool install due-extractor
@@ -87,6 +95,9 @@ uv run due backfill github.issues --from 2026-11-01 --to 2026-11-08 -C connector
 uv run due state show usgs.earthquakes -C connectors
 uv run due prune --dry-run -C connectors
 uv run due runs -C connectors
+uv run due init my-project --from-url "https://dummyjson.com/users?limit=30&skip=0"
+uv run due doctor dummyjson.users -C my-project
+uv run due query "SELECT count(*) FROM dummyjson__users__latest" -C my-project
 uv run due report <run_id> --open -C connectors
 ```
 

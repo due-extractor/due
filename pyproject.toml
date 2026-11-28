@@ -75,6 +75,7 @@ dev = [
     "fastavro>=1.9",
     "zstandard>=0.22",
     "backports.zstd>=1.0; python_version < '3.14'",
+    "duckdb>=1.0",  # due query
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -92,6 +93,7 @@ ignore = ["RUF001", "RUF002", "RUF003"]  # allow typographic characters (·, →
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["E501"]  # tests embed inline YAML specs; splitting them hurts readability
 "src/due/observe/report.py" = ["E501"]  # inline CSS and HTML template
+"src/due/devx/schedule.py" = ["E501"]  # scheduler templates (YAML, shell, JSON)
 
 [tool.mypy]
 python_version = "3.12"
@@ -101,7 +103,7 @@ plugins = ["pydantic.mypy"]
 warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
-module = ["jmespath.*", "keyring.*", "boto3.*", "google.*", "azure.*", "openpyxl.*", "pyarrow.*", "lxml.*", "defusedxml.*", "zstandard.*", "fsspec.*", "s3fs.*", "gcsfs.*", "adlfs.*", "opentelemetry.*"]
+module = ["jmespath.*", "keyring.*", "boto3.*", "google.*", "azure.*", "openpyxl.*", "pyarrow.*", "lxml.*", "defusedxml.*", "zstandard.*", "fsspec.*", "s3fs.*", "gcsfs.*", "adlfs.*", "opentelemetry.*", "duckdb.*", "fastavro.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

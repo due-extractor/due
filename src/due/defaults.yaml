@@ -182,6 +182,41 @@ internal:
     part_digits: 5                   # part-00000.ndjson.gz
     state_windows_kept: 200          # recent windows remembered per partition (older ones live in pointers)
     history_runs_kept: 30            # recent committed counts kept in state (volume_collapse baseline)
+  devx:                                # due init / discover / doctor / test / query / schedule (M7)
+    field_depth: 3                     # nested levels listed by `due discover`
+    name_max: 63                       # spec names: ^[a-z][a-z0-9_]{0,62}$
+    key_names: [id, uuid, key, guid, _id, code, slug, name]
+    cursor_names: [updated, modified, changed, last_seen, edited, time, timestamp, date, created]
+    epoch_s_min: 946684800             # 2000-01-01: smaller ints are not timestamps
+    epoch_s_max: 4102444800            # 2100-01-01
+    next_url_names: [next, next_url, nexturl, next_page_url, nextlink, "@odata.nextlink", next_href]
+    cursor_token_names: [next_cursor, nextcursor, cursor, next_page_token, nextpagetoken, page_token, continuation, continuation_token, after, end_cursor, endcursor, scroll_id]
+    total_names: [total, total_count, totalcount, totalresults, total_results, count, total_items, totalitems, hits]
+    total_pages_names: [pages, total_pages, totalpages, page_count, last_page]
+    page_params: [page, p, page_number, pagenumber, _page]
+    size_params: [per_page, page_size, pagesize, size, limit, _limit, count, rows]
+    offset_params: [offset, skip, start, from, _start]
+    discover_pages: 3                  # pages sampled by `due discover`
+    doctor_pages: 3                    # pages walked by `due doctor` (pagination, overlap)
+    init_streams_max: 50               # streams generated from one OpenAPI/HAR/Postman file
+    secret_headers: [authorization, x-api-key, api-key, apikey, x-auth-token, x-access-token, cookie, private-token, x-token]
+    secret_params: [api_key, apikey, key, token, access_token, auth, client_secret, password, sig, signature]
+    cassette_dir: "tests/cassettes"
+    redacted: "<redacted>"
+    example_chars: 40                  # example value width in `due discover`
+    cassette_pages: 3                  # pages `due test record` captures by default
+    query_limit: 50                    # rows printed by `due query` (all with --format csv/json)
+    diff_samples: 10                   # keys listed per category by `due diff`
+    cron_marker: "# >>> due:{project}:{target}"
+    cron_end_marker: "# <<< due:{project}:{target}"
+    windows_task_folder: "DUE"
+    init_page_size: 100                # page size written into drafts when the API's default is unknown
+    init_note_chars: 120               # characters of an OpenAPI summary kept as a note
+    int_param_digits: 9                # query values with more digits stay strings (ids, timestamps)
+    json_indent: 2
+    ms_per_s: 1000
+    cassette_miss_status: 599          # answer for a request the cassette does not have (replay reports it)
+    cloud_run_api: "https://run.googleapis.com/v2"
   observe:
     send_timeout: 15s                  # per alert / lineage request; delivery failures never fail the run
     max_events_per_message: 25         # alert body lists at most this many events (then "+ n more")

@@ -421,6 +421,12 @@ Every error carries `source`, `stream`, `partition`, `attempt_id` and a redacted
 | `due config show [--effective source.stream]` | Merged settings with their origin (defaults, project, profile, …) |
 | `due --version` | `DUE x.y.z · by Abhishek Manjunatha` |
 
+**M7 implementation notes:**
+- The developer commands live in `due.devx` and `due.cli.devx`.
+- Cassettes are JSON. They store responses with credentials redacted and the project's PII policy applied, plus the expected results. Replay runs at the recording time.
+- `due query` views read only current attempts.
+- `due schedule` manages only entries between DUE's markers, or under the `\DUE\` task folder.
+
 **Selection syntax:** `github`, `github.issues`, `github.issues:repo=python__cpython`, `tag:daily`.
 
 **Global options:** `--project DIR`, `--profile`, `--log-format`, `-v`/`-q`, `--no-color`.
