@@ -3,8 +3,8 @@ requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 
 [project]
-name = "due"
-version = "0.3.0"
+name = "due-extractor"
+version = "0.3.1"
 description = "DUE: Declarative Universal Extractor. Extract from any API into your data lake with no custom scripts."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -50,8 +50,13 @@ secrets-gcp = ["google-cloud-secret-manager>=2.20"]
 secrets-azure = ["azure-keyvault-secrets>=4.8", "azure-identity>=1.17"]
 otel = ["opentelemetry-sdk>=1.25", "opentelemetry-exporter-otlp>=1.25"]
 all = [
-    "due[s3,gcs,azure,parquet,avro,xml,http2,excel,zstd,query,ui,keyring,secrets-aws,secrets-gcp,secrets-azure,otel]",
+    "due-extractor[s3,gcs,azure,parquet,avro,xml,http2,excel,zstd,query,ui,keyring,secrets-aws,secrets-gcp,secrets-azure,otel]",
 ]
+
+[project.urls]
+Homepage = "https://github.com/abhishekmanjunatha/due"
+Repository = "https://github.com/abhishekmanjunatha/due"
+Changelog = "https://github.com/abhishekmanjunatha/due/blob/main/docs/DUE_PLAN.md"
 
 [project.scripts]
 due = "due.cli.main:run"

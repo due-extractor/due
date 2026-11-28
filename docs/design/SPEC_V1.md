@@ -20,7 +20,7 @@ my-lake/
 | Syntax | Resolved | Use for | Example |
 |---|---|---|---|
 | `${NAME}` | once, at load | env vars and secrets (always redacted) | `${GITHUB_TOKEN}` |
-| `${keyring:svc/name}` | at load | OS keyring (`due[keyring]`) | `${keyring:due/github}` |
+| `${keyring:svc/name}` | at load | OS keyring (`due-extractor[keyring]`) | `${keyring:due/github}` |
 | `${aws-sm:name#key}` / `${gcp-sm:projects/p/secrets/s}` / `${azure-kv:vault/name}` | at load | cloud secret managers | |
 | `${NAME:-default}` | at load | env var with a default value | `${DUE_ENV:-dev}` |
 | `{{ expr }}` | at runtime (sandboxed Jinja2) | windows, state, pages, parents, steps, matrix | `{{ window.start \| iso }}` |

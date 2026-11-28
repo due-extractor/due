@@ -7,6 +7,8 @@ from enum import IntEnum
 from pathlib import Path
 from typing import Literal
 
+from due._brand import DIST
+
 
 class ExitCode(IntEnum):
     """Process exit codes (HLD §4). These are protocol facts of the CLI contract."""
@@ -79,7 +81,7 @@ class MissingExtra(DueError):
         self.feature = feature
         super().__init__(
             f"{feature} needs the optional extra '{extra}'. Install it with:\n"
-            f'  pipx inject due "due[{extra}]"   (or: pip install "due[{extra}]")'
+            f'  pipx inject {DIST} "{DIST}[{extra}]"   (or: pip install "{DIST}[{extra}]")'
         )
 
 

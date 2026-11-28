@@ -5,7 +5,7 @@ source:
   base_url: https://en.wikipedia.org/w
   # Wikimedia blocks clients without contact details in the User-Agent
   # (https://meta.wikimedia.org/wiki/User-Agent_policy). Set WIKIMEDIA_CONTACT to your URL or email.
-  headers: { User-Agent: "due-examples/0.1 (${WIKIMEDIA_CONTACT:-https://pypi.org/project/due/})" }
+  headers: { User-Agent: "due-examples/0.1 (${WIKIMEDIA_CONTACT:-https://pypi.org/project/due-extractor/})" }
   limits: { max_pages: 5 }
 streams:
   recent_changes:

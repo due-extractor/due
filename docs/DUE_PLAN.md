@@ -134,7 +134,7 @@ What was removed: `mock_api/`, `ui/`, `tests/stress/test_extended_stress.py`, `t
 - `due runs` lists run history from the manifests.
 
 ### 4.8 Setup, UX and maintenance
-- **`due ui`:** an optional local web UI (`pip install due[ui]`). Paste a URL or curl command, configure auth and pagination by clicking, preview records, set integrity checks, PII and alerts, pick a destination, schedule. It saves YAML, which stays the single source of truth.
+- **`due ui`:** an optional local web UI (`pip install "due-extractor[ui]"`). Paste a URL or curl command, configure auth and pagination by clicking, preview records, set integrity checks, PII and alerts, pick a destination, schedule. It saves YAML, which stays the single source of truth.
 - **`due init`:** a terminal wizard that generates a spec from a URL, a curl command, a HAR file, a Postman collection or an OpenAPI spec.
 - **`due doctor`:** lints a spec against the live API:
   - does pagination terminate?
@@ -145,7 +145,7 @@ What was removed: `mock_api/`, `ui/`, `tests/stress/test_extended_stress.py`, `t
 - **`due plan`:** estimates requests, time and quota before running.
 - **`due preview`:** shows the first N records in the terminal, writing nothing.
 - **`due discover`:** samples pages, lists the fields it finds, and suggests the primary key, cursor field and PII rules.
-- **`due query`:** SQL over landed files through embedded DuckDB (`due[query]`).
+- **`due query`:** SQL over landed files through embedded DuckDB (`due-extractor[query]`).
 - **`due diff`:** compares two runs at row level.
 - **`due test`:** users record a connector's real responses once, then replay them offline in their own CI. Assertions cover record counts, pagination, keys and cursor, and integrity checks. This is the fix for scripts having no tests.
 - **`due validate`, `due run`, `due retry`, `due backfill`, `due state`, `due report`, `due prune`, `due unlock`.**
@@ -160,7 +160,7 @@ What was removed: `mock_api/`, `ui/`, `tests/stress/test_extended_stress.py`, `t
 - A small core install. Optional extras: `[s3]`, `[gcs]`, `[azure]`, `[parquet]`, `[avro]`, `[xml]`, `[excel]`, `[query]`, `[ui]`, `[all]`.
 - Both a **CLI and a Python API** (`from due import run`), so DUE can be embedded in any orchestrator.
 - Python hooks in the project folder. A plugin entry-point interface is designed now and opened for third parties after v1.
-- Published to **PyPI** as `due`, installed with `pipx install due` or `uv tool install due`. Apache-2.0 license.
+- Published to **PyPI** as `due-extractor` (Change 8), installed with `pipx install due-extractor` or `uv tool install due-extractor`. The command and import stay `due`. Apache-2.0 license.
 - **Privacy policy:** DUE never phones home (no telemetry). `due ui` binds to `127.0.0.1` only, and its API rejects cross-origin requests.
 
 ### 4.11 Rerun safety and idempotency guarantees
@@ -210,7 +210,7 @@ A **poison page** (one that keeps failing) is set by policy to either fail the s
 Each subsection of section 4 is a functional requirement group. **FR-4.1 to FR-4.11** are referenced by those numbers in the design and test documents.
 
 ### Non-functional
-- **NFR1. Lightweight:** the core install has at most ~10 direct dependencies, and `pipx install due` finishes in under 30 s. No server, database or Docker required.
+- **NFR1. Lightweight:** the core install has at most ~10 direct dependencies, and `pipx install due-extractor` finishes in under 30 s. No server, database or Docker required.
 - **NFR2. Fast:** async I/O, and streaming keeps memory under 200 MB whatever the source size. The UI and CLI start in under 1 s.
 - **NFR3. Idempotent runs:** re-running the same window produces the same output, and state is never ahead of the data.
 - **NFR4. Cross-platform:** Windows, macOS and Linux, with no absolute paths. Python 3.12 minimum.
@@ -332,7 +332,7 @@ All APIs below responded on 2026-11-27.
 | **2. Design** ✅ | `HLD.md` (components, sequence diagrams for run, commit, failure, poll and UI save), `LLD.md` (module interfaces, **spec JSON Schema v1**, manifest, state and alert-rule formats), UI wireframes, ADR-001 to ADR-010, 5 sample specs | Design review passed, spec schema frozen at v1 |
 | **3. Development** | Milestones M1–M8 below, each a PR with tests and docs | Each milestone's gate is green |
 | **4. Testing** | All test tiers across the 17 APIs, cloud e2e on S3/GCS/ADLS, security scan, usability check of the 5-minute first run (NFR5) | All tiers green, coverage of at least 85% on core |
-| **5. Release** | PyPI package `due` with extras, Apache-2.0, GitHub Actions (Windows/macOS/Linux matrix) with trusted publishing, docs site (MkDocs on GitHub Pages), Docker image, v1.0.0 | `pipx install due` + first run works on a fresh machine on all 3 OSes |
+| **5. Release** | PyPI package `due-extractor` with extras, Apache-2.0, GitHub Actions (Windows/macOS/Linux matrix) with trusted publishing, docs site (MkDocs on GitHub Pages), Docker image, v1.0.0 | `pipx install due-extractor` + first run works on a fresh machine on all 3 OSes |
 | **6. Maintain** | Changelog, connector cookbook, issue templates, legacy code deleted | Legacy code removed, v2 backlog groomed |
 
 ### Development milestones
@@ -359,7 +359,7 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 | Release | Contains | Usable for |
 |---|---|---|
 | **0.1** ✅ built 2026-11-28 (never tagged separately; included in 0.3) | M1–M3 + a minimal local sink (NDJSON, commit protocol) | Extracting any supported API to local disk from YAML |
-| **0.3** ✅ tagged `v0.3.0` 2026-11-28 (not yet on PyPI) | M4: S3/GCS/ADLS, all formats, CDC, rerun guarantees G1–G7, locking, retention, `due retry` | Production-safe incremental loads to a cloud lake |
+| **0.3** ✅ `v0.3.1` on PyPI as `due-extractor`, 2026-11-28 (`v0.3.0` was tagged but never published) | M4: S3/GCS/ADLS, all formats, CDC, rerun guarantees G1–G7, locking, retention, `due retry` | Production-safe incremental loads to a cloud lake |
 | **0.5** | M5 + M6: integrity checks, PII, alerting, HTML report | Trusted, monitored extraction |
 | **0.7** | M7: `init`, `doctor`, `test`, `plan`, `preview`, `query`, `diff`, `schedule` | Fast setup and easy maintenance |
 | **0.9** | M8: `due ui` | No-code users; v1 feature-complete beta |
@@ -396,6 +396,12 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 - Added the rerun-safety guarantees G1–G7 with `due retry`.
 - Added to v2: Kafka destination, `due compact`.
 - Recorded that real-time streaming is a non-goal (Kafka's job).
+
+**Change 8, 2026-11-28 (approved): the PyPI distribution name is `due-extractor`.**
+- `due` was already registered on PyPI by someone else, with no releases left.
+- The command (`due`), the import (`import due`), the product name and the spec stay unchanged.
+- Install with `pipx install due-extractor`. Extras are `due-extractor[s3]`, etc.
+- 0.3 is published as 0.3.1, because `v0.3.0` had been tagged with the old name. 0.3.1 also adds the `LICENSE` file and project URLs.
 
 **Change 7, 2026-11-27 (approved): field tags and placeholder declarations.** These are additive and non-breaking: `spec_version` stays 1.
 - **A. Field tags:** every spec field is tagged `*` mandatory, optional (with its default), or conditional `*` (for example, `token*` when `auth.type: bearer`). Tags are computed from the models together with `defaults.yaml`, so "mandatory" means *required and not supplied by a default*. One generated catalog drives:
@@ -458,4 +464,4 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 1. Rotate the leaked Slack webhook (D1).
 2. Create the new `due` GitHub repo (empty for now).
 3. ~~Design review~~ ✅ approved 2026-11-27, spec v1 frozen.
-4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅ · ~~M3 (sources, pagination, decoders, `due preview`)~~ ✅. ~~local NDJSON sink + `due run`~~ ✅. **Release 0.1 is feature-complete** (local `file://` lake). ~~M4 (cloud storage via fsspec, Parquet/CSV/Avro, delete detection, resume, `matrix_from`, retention, backfill, retry, crash suite)~~ ✅. **Release 0.3 is tagged `v0.3.0`** (it includes 0.1). It's not on PyPI yet. **Next: M5** (integrity checks and PII) → release 0.5.
+4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅ · ~~M3 (sources, pagination, decoders, `due preview`)~~ ✅. ~~local NDJSON sink + `due run`~~ ✅. **Release 0.1 is feature-complete** (local `file://` lake). ~~M4 (cloud storage via fsspec, Parquet/CSV/Avro, delete detection, resume, `matrix_from`, retention, backfill, retry, crash suite)~~ ✅. **Release 0.3 is published as `due-extractor` 0.3.1** (it includes 0.1; `v0.3.0` was tagged but never published). **Next: M5** (integrity checks and PII) → release 0.5.

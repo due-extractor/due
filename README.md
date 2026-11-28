@@ -39,7 +39,7 @@
 - **A `_due_*` metadata column on every record.**
 
 **Release 0.3 (M4) is feature-complete.**
-- **Cloud lakes:** `s3://`, `gs://` and `abfs://` through fsspec (install `due[s3]`, `due[gcs]` or `due[azure]`).
+- **Cloud lakes:** `s3://`, `gs://` and `abfs://` through fsspec (install `due-extractor[s3]`, `due-extractor[gcs]` or `due-extractor[azure]`).
 - **Output formats:** NDJSON, CSV, Parquet and Avro, compressed with gzip, zstd or snappy.
 - **Delete detection:** `deletes: { mode: snapshot_diff, every: 7d }` lands tombstones (`_due_op: delete`) for keys that disappeared.
 - **Resume (G6):** a long extraction that dies continues from its last page checkpoint.
@@ -49,6 +49,13 @@
 - **Crash suite:** tests kill a run at every commit step and check that no data is lost or duplicated and state never runs ahead (G1–G7).
 
 Not yet: PII auto-detection, integrity checks, alerts (0.5).
+
+## Install
+```powershell
+pipx install "due-extractor[parquet]"     # or: uv tool install due-extractor
+due --version
+```
+The PyPI package is `due-extractor`; the command and the Python import are both `due`.
 
 ## Try it
 ```powershell

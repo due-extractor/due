@@ -34,8 +34,8 @@
 | `otel` | opentelemetry-sdk + exporter |
 | `all` | everything |
 
-**When a feature needs an extra that isn't installed,** DUE fails with an actionable message, for example: `Parquet output needs: pipx inject due "due[parquet]"`.
+**When a feature needs an extra that isn't installed,** DUE fails with an actionable message, for example: `Parquet output needs: pipx inject due-extractor "due-extractor[parquet]"`.
 
 ## Consequences
-- A core `pipx install due` stays small and fast.
+- A core `pipx install due-extractor` stays small and fast.
 - CI runs the test suite twice: once with core only, once with `[all]`.

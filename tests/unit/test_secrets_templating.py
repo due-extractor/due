@@ -78,7 +78,7 @@ def test_missing_extra_for_keyring(monkeypatch: pytest.MonkeyPatch) -> None:
         return real_import(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "__import__", blocked)
-    with pytest.raises(MissingExtra, match=r"due\[keyring\]"):
+    with pytest.raises(MissingExtra, match=r"due-extractor\[keyring\]"):
         SecretResolver(env={}).resolve("${keyring:svc/user}")
 
 

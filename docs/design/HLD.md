@@ -322,7 +322,7 @@ sequenceDiagram
 
 | Where | How |
 |---|---|
-| Laptop (Windows/macOS/Linux) | `pipx install "due[ui,parquet]"`, then `due init` → `due run` → `due schedule add` |
+| Laptop (Windows/macOS/Linux) | `pipx install "due-extractor[ui,parquet]"`, then `due init` → `due run` → `due schedule add` |
 | VM / on-prem server | Same, with cron or Task Scheduler, plus proxy/CA settings in the profile |
 | Container | `ghcr.io/<org>/due:<ver>` (`[all]` extras). `due run --profile prod` as the entrypoint. Works on Cloud Run Jobs, ECS/Fargate, Azure Container Apps Jobs and Kubernetes CronJobs |
 | CI / GitHub Actions | `due schedule export --to github-actions` |

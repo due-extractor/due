@@ -325,7 +325,7 @@ def test_selection_errors_and_missing_extras(make_project: Any, tmp_path: Path) 
         from due.errors import MissingExtra
         from due.lake.store import open_store
 
-        with pytest.raises(MissingExtra, match=r"due\[s3\]"):
+        with pytest.raises(MissingExtra, match=r"due-extractor\[s3\]"):
             open_store("s3://bucket/raw", tmp_path)
     with pytest.raises(ConfigError, match="not a local lake"):
         lake_root("memory://x", tmp_path)

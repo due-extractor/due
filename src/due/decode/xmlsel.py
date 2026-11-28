@@ -15,6 +15,7 @@ from typing import Any
 
 from defusedxml import ElementTree as SafeET
 
+from due._brand import DIST
 from due.errors import DecodeError
 from due.spec import models as m
 
@@ -89,7 +90,7 @@ def records(data: bytes, xpath: str | None, spec: m.Decode) -> list[dict[str, An
         matches = root.findall(_stdlib_path(xpath), namespaces)
     except (SyntaxError, KeyError, TypeError, ValueError) as exc:  # ElementTree reports bad paths variously
         raise DecodeError(
-            f"invalid XPath {xpath!r} (install due[xml] for full XPath support): {exc}"
+            f"invalid XPath {xpath!r} (install {DIST}[xml] for full XPath support): {exc}"
         ) from exc
     parents = {child: parent for parent in root.iter() for child in parent} if inherit else {}
     return [
