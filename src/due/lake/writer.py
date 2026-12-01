@@ -88,6 +88,8 @@ class PartWriter:
     on_part: OnPart | None = None
     parts: list[PartInfo] = field(default_factory=list)
     row_group_bytes: int | None = None
+    convert_batch_rows: int | None = None
+    """Rows converted to Arrow at a time (from the memory budget; reference value when unset)."""
     """Parquet row-group budget in Arrow bytes (the project's `engine.parquet_row_group_bytes`)."""
     _buf: IO[bytes] | None = None
     _rows: int = 0
@@ -122,7 +124,7 @@ class PartWriter:
         buffer = self._buffer_path
         name = f"part-{len(self.parts):0{self._digits}d}{extension(self.destination)}"
         target = self.directory / name
-        coercions = _finalise(buffer, target, self.destination, self.row_group_bytes)
+        coercions = _finalise(buffer, target, self.destination, self.row_group_bytes, self.convert_batch_rows)
         buffer.unlink(missing_ok=True)
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
         info = PartInfo(name, self._rows, self._bytes, digest, tuple(coercions))
@@ -160,7 +162,13 @@ def _open_compressed(path: Path, compression: str) -> Any:  # a binary file-like
     return path.open("wb")
 
 
-def _finalise(buffer: Path, target: Path, dest: m.Destination, group_bytes: int | None = None) -> list[str]:
+def _finalise(
+    buffer: Path,
+    target: Path,
+    dest: m.Destination,
+    group_bytes: int | None = None,
+    batch_rows: int | None = None,
+) -> list[str]:
     if dest.format == "ndjson":
         with buffer.open("rb") as src, _open_compressed(target, dest.compression) as out:
             while chunk := src.read(_COPY_BUFFER):
@@ -169,7 +177,7 @@ def _finalise(buffer: Path, target: Path, dest: m.Destination, group_bytes: int 
     if dest.format == "csv":
         return _to_csv(buffer, target, dest)
     if dest.format == "parquet":
-        return _to_parquet(buffer, target, dest, group_bytes)
+        return _to_parquet(buffer, target, dest, group_bytes, batch_rows)
     return _to_avro(buffer, target, dest)
 
 
@@ -235,9 +243,14 @@ def _stringify(rows: list[dict[str, Any]], fields: set[str]) -> list[dict[str, A
     return [{k: (_cell(v) if k in fields and v is not None else v) for k, v in row.items()} for row in rows]
 
 
-def _batches(path: Path) -> Iterator[list[dict[str, Any]]]:
+def _reference(name: str) -> int:
+    ref = builtin_defaults()["internal"]["resources"]["reference"][name]
+    return parse_size(ref) if isinstance(ref, str) else int(ref)
+
+
+def _batches(path: Path, size: int | None = None) -> Iterator[list[dict[str, Any]]]:
     """The buffered part in slices of `internal.lake.convert_batch_rows`, so memory stays bounded."""
-    size = int(builtin_defaults()["internal"]["lake"]["convert_batch_rows"])
+    size = size or _reference("convert_batch_rows")
     batch: list[dict[str, Any]] = []
     for row in _lines(path):
         batch.append(row)
@@ -278,12 +291,20 @@ def _system_arrow_pool() -> Iterator[None]:
                 pa.system_memory_pool().release_unused()
 
 
-def _to_parquet(buffer: Path, target: Path, dest: m.Destination, group_bytes: int | None = None) -> list[str]:
+def _to_parquet(
+    buffer: Path,
+    target: Path,
+    dest: m.Destination,
+    group_bytes: int | None = None,
+    batch_rows: int | None = None,
+) -> list[str]:
     with _system_arrow_pool():
-        return _write_parquet(buffer, target, dest, group_bytes)
+        return _write_parquet(buffer, target, dest, group_bytes, batch_rows)
 
 
-def _write_parquet(buffer: Path, target: Path, dest: m.Destination, group_bytes: int | None) -> list[str]:
+def _write_parquet(
+    buffer: Path, target: Path, dest: m.Destination, group_bytes: int | None, batch_rows: int | None = None
+) -> list[str]:
     """Stream the buffered NDJSON into Parquet in bounded batches (NFR2), in three passes:
     field kinds (which columns conflict), the unified Arrow schema, then the write itself."""
     import pyarrow as pa
@@ -294,7 +315,9 @@ def _write_parquet(buffer: Path, target: Path, dest: m.Destination, group_bytes:
     arrow_errors = (pa.ArrowInvalid, pa.ArrowTypeError, pa.ArrowNotImplementedError)
 
     def schema_of(stringified: set[str]) -> Any:
-        schemas = [pa.Table.from_pylist(_stringify(b, stringified)).schema for b in _batches(buffer)]
+        schemas = [
+            pa.Table.from_pylist(_stringify(b, stringified)).schema for b in _batches(buffer, batch_rows)
+        ]
         return pa.unify_schemas(schemas, promote_options="permissive") if schemas else pa.schema([])
 
     try:
@@ -305,7 +328,7 @@ def _write_parquet(buffer: Path, target: Path, dest: m.Destination, group_bytes:
         schema = schema_of(conflicts)
     codec = {"none": "NONE", "gzip": "GZIP", "zstd": "ZSTD", "snappy": "SNAPPY"}[dest.compression]
     if group_bytes is None:
-        group_bytes = parse_size(builtin_defaults()["project"]["engine"]["parquet_row_group_bytes"])
+        group_bytes = _reference("row_group_bytes")
     with pq.ParquetWriter(target, schema, compression=codec) as out:
         pending: list[Any] = []  # Arrow batches (compact, columnar) waiting to fill a row group
         held_bytes = 0
@@ -315,7 +338,7 @@ def _write_parquet(buffer: Path, target: Path, dest: m.Destination, group_bytes:
             out.write_table(table, row_group_size=table.num_rows)  # exactly one row group
             pending.clear()
 
-        for batch in _batches(buffer):
+        for batch in _batches(buffer, batch_rows):
             arrow = pa.RecordBatch.from_pylist(_stringify(batch, conflicts), schema=schema)
             pending.append(arrow)
             held_bytes += arrow.nbytes

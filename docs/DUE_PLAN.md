@@ -362,7 +362,14 @@ All APIs below responded on 2026-11-27.
 
 - **M9. Resource-aware execution** (Change 9, ADR-012; part of 1.0): built and verified in stages.
   1. ✅ **Cost recording** (2026-12-01): per-table peak memory, CPU seconds, requests and 429s, and wall time, in the run summary, manifest, state history, report, `due runs` and OTel. On the test VM, DUE's own peak matched an external measurement exactly for three tables (159.5 / 186.3 / 331.7 MB).
-  2. **Memory budget:** `engine.memory` with auto-detection; internal limits derived from it; runtime guard (adapt, then clean failure); large-response check before parsing. The perf tier asserts **per budget** (256 MB and 1 GB, 1 and 4 tables) on x86 Linux, ARM Linux and Windows, replacing the fixed 200 MB assertion.
+  2. ✅ **Memory budget** (2026-12-01):
+     - `engine.memory: auto | <size>`, auto-detected from cgroup v2/v1, otherwise 512 MB.
+     - In-memory limits are derived from the budget (scaled from the 256 MB reference point, within bounds); explicit numbers still win.
+     - Runtime guard: spill early at 85%, fail cleanly at 95% (staging kept, the next run resumes).
+     - A JSON body that won't fit is refused before parsing.
+     - `due run` prints the budget and the peak.
+     - The perf tier asserts peak memory is within the budget given. 1M records: Windows 106 / 156 / 134 MB at 256 MB and 287 MB at 1 GB; ARM Linux 98 / 178 / 136 MB and 310 MB.
+     - Still to confirm: x86 Linux, via the nightly on GitHub. The 4-table cases move to stage 3, because units still run one at a time.
   3. **Concurrency inside one `due run`, resource-aware.** Found 2026-12-01: units currently run **one at a time**, because `run.max_concurrency` is declared but was never built. This stage builds it, admitting units within the memory budget and the CPU available.
   4. **Machine-wide shared rate budget** per API host (`rate_limit.scope: machine`).
   5. **Orchestrators:** `due plan --json --capacity auto` gives slots per table; `due schedule export --to airflow` gives one task per table, dependencies, pool slots and pool size.

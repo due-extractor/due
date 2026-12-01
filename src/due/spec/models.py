@@ -25,7 +25,7 @@ from pydantic import (
     model_validator,
 )
 
-from due.units import ByteSize, Duration
+from due.units import ByteSize, Duration, parse_size
 
 SPEC_VERSION = 1
 _SECRET_REF = re.compile(r"\$\{[^}]+\}")
@@ -925,14 +925,23 @@ class Observe(Model):
 
 
 class Engine(Model):
-    dedup_memory_records: int = Field(ge=1)
-    """Keys kept in memory for deduplication before spilling to disk."""
-    keyindex_memory_rows: int = Field(ge=1)
-    """Lookback-index rows kept in memory before spilling to disk."""
+    memory: str = "auto"
+    """Process memory budget: `auto` (container limit, else 512MB) or a size like `1GB`."""
+    dedup_memory_records: Annotated[int, Field(ge=1)] | Literal["auto"] = "auto"
+    """Keys kept in memory for deduplication before spilling to disk (`auto`: from the budget)."""
+    keyindex_memory_rows: Annotated[int, Field(ge=1)] | Literal["auto"] = "auto"
+    """Lookback-index rows kept in memory before spilling to disk (`auto`: from the budget)."""
     keyindex_max_rows: int = Field(ge=1)
     """Warn above this lookback-index size (consider a smaller lookback)."""
-    parquet_row_group_bytes: ByteSize
-    """Parquet row-group size in uncompressed Arrow bytes (at least one 2,000-row conversion batch)."""
+    parquet_row_group_bytes: ByteSize | Literal["auto"] = "auto"
+    """Parquet row group in uncompressed Arrow bytes (`auto`: from the budget; at least one batch)."""
+
+    @field_validator("memory")
+    @classmethod
+    def _memory(cls, value: str) -> str:
+        if str(value).lower() != "auto":
+            parse_size(value)  # a size like 512MB or 2GB
+        return str(value)
 
 
 class Ui(Model):

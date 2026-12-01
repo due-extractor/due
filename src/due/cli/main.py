@@ -384,6 +384,12 @@ def _render_run(result: Any, dry_run: bool, log_format: str = "pretty") -> None:
         )
     table.caption = f"lake: {result.lake} · ↺ replaced the window · ⟳ resumed · −n tombstones"
     out.print(table)
+    if result.budget:  # ADR-012 §2: always say which budget was used and how much of it the run needed
+        peaks = [u.cost["peak_mb"] for u in result.units if isinstance(u.cost.get("peak_mb"), int | float)]
+        peak = f"peak {max(peaks):,.0f} MB of " if peaks else ""
+        source = str(result.budget["source"])
+        hint = " — set engine.memory to change it" if source.startswith("default") else ""
+        out.print(f"[dim]memory: {peak}{result.budget['mb']:,} MB budget ({source}){hint}[/dim]")
     for u in result.units:
         label = escape(f"{u.source}.{u.stream}" + (f" [{u.partition}]" if u.partition else ""))
         for e in getattr(u, "events", []):

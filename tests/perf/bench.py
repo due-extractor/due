@@ -110,10 +110,12 @@ def main() -> None:
     work, total, fmt = Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
     compression = sys.argv[4] if len(sys.argv) > 4 else "none"
     incremental = len(sys.argv) > 5 and sys.argv[5] == "incremental"
+    memory = sys.argv[6] if len(sys.argv) > 6 else "auto"  # engine.memory; limits derive from it (ADR-012)
     (work / "sources").mkdir(parents=True, exist_ok=True)
     (work / "due_project.yaml").write_text(
         "spec_version: 1\nname: bench\n"
         f"destination: {{url: 'file://./lake', format: {fmt}, compression: {compression}}}\n"
+        f"engine: {{memory: {memory}}}\n"
         "pii: {salt: '${BENCH_SALT:-bench-salt-0123456789}'}\n",
         encoding="utf-8",
     )
@@ -133,6 +135,8 @@ def main() -> None:
         "seconds": round(seconds, 1),
         "records_per_s": round(written / seconds),
         "peak_mb": round(peak_mb(), 1),
+        "budget_mb": result.budget.get("mb"),
+        "due_peak_mb": max((u.cost.get("peak_mb") or 0) for u in units) if units else None,
     }
     print(json.dumps(out))
 

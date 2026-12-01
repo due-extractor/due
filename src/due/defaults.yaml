@@ -48,10 +48,11 @@ project:
     verify: true
     http2: true
   engine:
-    dedup_memory_records: 200000       # then SQLite (ADR-003); sized by the 1M-records/200 MB perf tier
-    keyindex_memory_rows: 200000
+    memory: auto                       # process memory budget: auto = container limit, else internal.resources.default_memory (ADR-012)
+    dedup_memory_records: auto         # auto = derived from the memory budget; a number overrides
+    keyindex_memory_rows: auto         # auto = derived from the memory budget; a number overrides
     keyindex_max_rows: 20000000
-    parquet_row_group_bytes: 16MB      # uncompressed Arrow bytes; a row group is buffered whole (about 2x)
+    parquet_row_group_bytes: auto      # auto = derived from the budget (uncompressed Arrow bytes; buffered whole, about 2x)
   ui: { host: "127.0.0.1", port: 8765 }
 
 source:
@@ -182,9 +183,20 @@ internal:
     part_digits: 5                   # part-00000.ndjson.gz
     state_windows_kept: 200          # recent windows remembered per partition (older ones live in pointers)
     history_runs_kept: 30            # recent committed counts kept in state (volume_collapse baseline)
-    convert_batch_rows: 2000         # rows converted to Arrow at a time when writing parquet (memory bound; measured)
   resources:                           # resource-aware execution (ADR-012)
     sample_interval: 1s                # how often a running unit's resident memory is sampled
+    default_memory: 512MB              # budget when engine.memory is auto and no container limit is found
+    min_memory: 128MB                  # smaller budgets are refused (Python + DUE alone need ~50-100 MB)
+    soft_ratio: 0.85                   # above this share of the budget: spill early, start nothing new
+    hard_ratio: 0.95                   # at this share: the unit fails cleanly, before the OS would kill it
+    json_parse_factor: 5               # memory to parse a JSON body ~ 5 x its size (measured: 60 MB -> ~280 MB)
+    reference_memory: 256MB            # the 'reference' limits below were measured to fit this budget
+    reference: { dedup_keys: 200000, keyindex_rows: 200000, row_group_bytes: 16MB, convert_batch_rows: 2000 }
+    bounds:                            # other budgets scale the reference linearly, within these bounds
+      dedup_keys: [10000, 5000000]
+      keyindex_rows: [10000, 5000000]
+      row_group_bytes: [4MB, 128MB]
+      convert_batch_rows: [500, 20000]
   devx:                                # due init / discover / doctor / test / query / schedule (M7)
     field_depth: 3                     # nested levels listed by `due discover`
     name_max: 63                       # spec names: ^[a-z][a-z0-9_]{0,62}$

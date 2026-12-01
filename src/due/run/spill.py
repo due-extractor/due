@@ -56,6 +56,11 @@ class SpillMap:
         else:
             self._db.execute("UPDATE m SET v = ? WHERE k = ?", (text, key))
 
+    def spill_now(self) -> None:
+        """Move to disk now, whatever the limit (memory pressure, ADR-012 §2)."""
+        if self._db is None and self._memory:
+            self._spill()
+
     def _spill(self) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)
         db = sqlite3.connect(self.path)

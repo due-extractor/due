@@ -79,6 +79,11 @@
 - **New-source wizard:** paste a URL or curl command (or import OpenAPI, Postman or HAR). Then set auth, paging, records, keys, incremental loading, PII and integrity checks by clicking, with a live preview and doctor at each step. It saves plain YAML, and secrets go to the OS keyring or `.env`, never into the YAML.
 - **Other screens:** a source editor, run now with live progress, run history and reports with Retry failed, schedules, and settings (destination, PII defaults, test alerts). Settings edits keep your comments.
 
+**Memory adapts to where DUE runs** (1.0, ADR-012):
+- **Budget:** each `due run` has a memory budget: the container's limit when there is one, otherwise 512 MB. Change it with `engine.memory: 1GB` (or `DUE__ENGINE__MEMORY=1GB` for one Airflow task).
+- **What it controls:** DUE sizes its buffers from the budget, spills to disk under pressure, and stops cleanly, resumable, before going over. It never just gets killed.
+- **Cost per table:** every table's peak memory, CPU time and requests are recorded in each run (`due runs`, the HTML report, OpenTelemetry), so you can size workers from real numbers.
+
 ## Install
 ```powershell
 pipx install "due-extractor[parquet]"     # or: uv tool install due-extractor
@@ -114,7 +119,7 @@ uv run mypy src tools
 uv run python tools/check_hardcoding.py
 uv run pytest --cov            # unit + contract + e2e tiers (offline)
 uv run pytest -m live          # real public APIs and httpbin chaos tests; nightly in CI
-uv run pytest -m perf          # 1M records under 200 MB (a few minutes per case); nightly in CI
+uv run pytest -m perf          # 1M records within a given memory budget, 256 MB and 1 GB (minutes per case); nightly in CI
 uvx bandit@1.9.4 -c pyproject.toml -r src   # static security scan (also a CI job, with pip-audit)
 ```
 CI runs the same gates on Windows, macOS and Linux with Python 3.12 and 3.14 ([ci.yml](.github/workflows/ci.yml)).

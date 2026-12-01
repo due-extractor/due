@@ -78,3 +78,20 @@ All are measured or derived at run time where possible.
   - small budgets run slower (earlier spilling, smaller Parquet row groups);
   - cross-machine API coordination waits for v2.
 - **Spec additions** (`engine.memory`, `rate_limit.scope`) are additive and land **before** the spec freeze.
+
+## Implementation notes
+- **Stage 1, 2026-12-01:** cost recording, see the LLD's run-summary notes. On the test VM, DUE's own peak matched an external measurement exactly.
+- **Stage 2, 2026-12-01: the budget.**
+  - Module `due.resources`. The reference point for derived limits is the configuration the perf tier measured at 256 MB. Bounds keep tiny and huge budgets sensible: row group 4–128 MB, conversion batch 500–20,000 rows, maps 10k–5M keys.
+  - The guard checks at page boundaries, so the hard ratio is 0.95, not 1.0. That leaves room for one page between checks, and in a container DUE stops before the kernel's OOM killer would.
+  - **Measured with 1M records:**
+
+    | Budget | Format | Windows | ARM Linux |
+    |---|---|---|---|
+    | 256 MB | NDJSON | 106 MB | 98 MB |
+    | 256 MB | Parquet | 156 MB | 178 MB |
+    | 256 MB | incremental | 134 MB | 136 MB |
+    | 1 GB | Parquet | 287 MB | 310 MB |
+
+    The larger budget ran faster because it buffers more.
+  - Also fixed: the generated field reference rendered union types with a raw `|`. That broke 7 Markdown table rows (including `sources`). Unions now read "X or Y", and the type cell is escaped.

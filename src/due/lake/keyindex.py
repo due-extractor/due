@@ -108,7 +108,7 @@ def _line(row: dict[str, object]) -> bytes:
 def _default_limit() -> int:
     from due.spec.loader import builtin_defaults
 
-    return int(builtin_defaults()["project"]["engine"]["keyindex_memory_rows"])
+    return int(builtin_defaults()["internal"]["resources"]["reference"]["keyindex_rows"])
 
 
 def _keep(cursor: object, keep_from: object | None) -> bool:

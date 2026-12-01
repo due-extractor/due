@@ -133,7 +133,8 @@ def test_pack_unpack_round_trip_including_09_checkpoint_lists() -> None:
 def test_project_parquet_row_group_setting_is_honoured(make_project: Any) -> None:
     pq = pytest.importorskip("pyarrow.parquet")
     body = "request: { path: /x }\nprimary_key: id\ndestination: { format: parquet }"
-    extra = "engine: { parquet_row_group_bytes: 4KB }\n"  # tiny, so one part holds several row groups
+    # 256MB = the reference budget (2,000-row conversion batches); 4KB groups: one batch per row group
+    extra = "engine: { memory: 256MB, parquet_row_group_bytes: 4KB }\n"
     root = make_project(project_yaml(extra=extra), {"demo.yaml": source(body)})
     api = lambda r: httpx.Response(200, json=[{"id": i, "pad": "x" * 50} for i in range(5000)])  # noqa: E731
     unit = run(root, api, FakeClock(), now=T0).units[0]

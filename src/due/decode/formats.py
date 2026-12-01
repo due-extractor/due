@@ -13,6 +13,7 @@ from typing import Any
 from due.decode import xmlsel
 from due.decode.select import select_json
 from due.errors import DecodeError, MissingExtra
+from due.resources import check_parse
 from due.spec import models as m
 from due.spec.loader import builtin_defaults
 
@@ -33,7 +34,9 @@ def _text_lines(body: Body, encoding: str) -> Iterator[str]:
 
 def decode(fmt: str, body: Body, spec: m.Decode, records: str | None) -> Any:
     if fmt == "json":
-        return select_json(json.loads(_bytes(body)), records)
+        raw = _bytes(body)
+        check_parse(len(raw))  # refuse a body that would not fit the memory budget (ADR-012 §2)
+        return select_json(json.loads(raw), records)
     if fmt == "ndjson":
         return _ndjson(body, spec, records)
     if fmt in ("csv", "tsv"):

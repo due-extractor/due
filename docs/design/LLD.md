@@ -342,6 +342,16 @@ release: delete lock.json if owner matches
 
 **Run summary `<root>/_due/runs/<run_id>.json`:** the RunPlan, per-unit results (manifest refs and errors), events, exit code and the DUE version.
 
+**Memory budget (M9 stage 2, ADR-012 §2):**
+- **Resolving it:** `due.resources.resolve(engine)` runs once per run, using `engine.memory`, or `container_limit()` (cgroup v2 `memory.max`, v1 `memory.limit_in_bytes`, ignoring the no-limit sentinel and values ≥ RAM), or `internal.resources.default_memory`.
+- **Derived limits:** dedup keys, key-index rows, Parquet row group and conversion batch rows scale linearly from `internal.resources.reference` (measured at `reference_memory`, 256 MB), within `bounds`. Engine settings set to a number override them.
+- **Where it shows:** the run summary and `RunResult` carry `budget`, and `due run` prints it with the run's peak.
+- **Enforcement:** each unit gets a `Guard`, published in the `due.resources.ACTIVE` context variable for decoders and child tasks. At every page boundary, `Guard.check()`:
+  - at `soft_ratio` (0.85), moves the unit's `SpillMap`s to disk once (`spill_now`);
+  - at `hard_ratio` (0.95), raises `MemoryBudgetExceeded`: the unit fails, staging is kept for resume, and the lock is released.
+- **Large responses:** before parsing any JSON body (`sources._json_body`, `decode.formats`), `check_parse(len(body))` refuses one whose estimated parse cost (size × `json_parse_factor`) won't fit.
+- **macOS:** it reports no current RSS, so the guard is advisory there; peaks are still recorded.
+
 **Cost (M9 stage 1, ADR-012 §1):**
 - **Fields:** every unit result has `cost: {peak_mb, cpu_s, wall_s, requests, throttled}`.
 - **Measurement:** `due.run.cost.CostMeter` samples resident memory every `internal.resources.sample_interval`, and the OS peak counter catches spikes between samples. CPU is the process CPU time. Requests and 429s come from the unit's `LimitTracker`.

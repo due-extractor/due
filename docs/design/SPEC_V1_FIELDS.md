@@ -10,7 +10,7 @@
 
 ## Project file (`due_project.yaml`)
 
-91 fields · 2 mandatory
+92 fields · 2 mandatory
 
 | Field | Req | Type | Default | Rules | Description |
 |---|---|---|---|---|---|
@@ -21,14 +21,14 @@
 | `params` | optional | mapping → block | {} |  | Declarations of `${NAME}` placeholders: required/optional, type and validation. |
 | `params.<name>.type` | optional | one of | string | string \| integer \| number \| boolean \| url \| email \| duration | Expected value type. |
 | `params.<name>.required` | optional | boolean | true |  | The variable must be set (no default). |
-| `params.<name>.default` | optional | string | integer | number | boolean | any | null (off) |  | Value used when the variable is not set (only when required is false). |
+| `params.<name>.default` | optional | string or integer or number or boolean or any | null (off) |  | Value used when the variable is not set (only when required is false). |
 | `params.<name>.secret` | optional | boolean | false |  | The value is sensitive: never printed in messages, logs or reports. |
 | `params.<name>.pattern` | optional | string | null (off) |  | Regex the raw value must match (Python syntax, searched from the start). |
-| `params.<name>.allowed` | optional | list of string | integer | number | boolean | null (off) |  | The value must be one of these. |
+| `params.<name>.allowed` | optional | list of string or integer or number or boolean | null (off) |  | The value must be one of these. |
 | `params.<name>.min` | optional | number | null (off) |  | Minimum: the number for integer/number, the length for other types. |
 | `params.<name>.max` | optional | number | null (off) |  | Maximum: the number for integer/number, the length for other types. |
 | `params.<name>.description` | optional | string | null (off) |  | What the placeholder is for (shown in docs, the UI and error messages). |
-| `sources` | optional | string | list of string | sources/*.yaml |  | Glob(s) of source files, relative to the project folder. |
+| `sources` | optional | string or list of string | sources/*.yaml |  | Glob(s) of source files, relative to the project folder. |
 | `profiles` | optional | mapping → mapping → any | {} |  | Named overlays of project settings (e.g. dev, prod). |
 | `destination` | optional | block | (block) |  | Default lake destination for every stream. |
 | `destination.url` | optional | string | file://./lake |  | Lake root: file://, s3://, gs://, abfs:// or memory://. |
@@ -98,10 +98,11 @@
 | `network.verify` | optional | boolean | true |  | Verify TLS certificates; false logs a warning on every run. |
 | `network.http2` | optional | boolean | true |  | Use HTTP/2 when the server offers it. |
 | `engine` | optional | block | (block) |  | Engine memory and buffer tuning. |
-| `engine.dedup_memory_records` | optional | integer | 200000 | >= 1 | Keys kept in memory for deduplication before spilling to disk. |
-| `engine.keyindex_memory_rows` | optional | integer | 200000 | >= 1 | Lookback-index rows kept in memory before spilling to disk. |
+| `engine.memory` | optional | string | auto |  | Process memory budget: `auto` (container limit, else 512MB) or a size like `1GB`. |
+| `engine.dedup_memory_records` | optional | integer or auto | auto |  | Keys kept in memory for deduplication before spilling to disk (`auto`: from the budget). |
+| `engine.keyindex_memory_rows` | optional | integer or auto | auto |  | Lookback-index rows kept in memory before spilling to disk (`auto`: from the budget). |
 | `engine.keyindex_max_rows` | optional | integer | 20000000 | >= 1 | Warn above this lookback-index size (consider a smaller lookback). |
-| `engine.parquet_row_group_bytes` | optional | size | 16MB |  | Parquet row-group size in uncompressed Arrow bytes (at least one 2,000-row conversion batch). |
+| `engine.parquet_row_group_bytes` | optional | size or auto | auto |  | Parquet row group in uncompressed Arrow bytes (`auto`: from the budget; at least one batch). |
 | `ui` | optional | block | (block) |  | Local web UI settings. |
 | `ui.host` | optional | string | 127.0.0.1 |  | Address the local UI binds to (keep it on localhost). |
 | `ui.port` | optional | integer | 8765 | >= 1; <= 65535 | Port of the local UI. |
@@ -159,7 +160,7 @@
 | `source.retry.backoff.max` | optional | duration | 60s |  | Upper bound for any single wait. |
 | `source.retry.backoff.multiplier` | optional | number | 2 | >= 1 | Growth factor between retries. |
 | `source.retry.backoff.jitter` | optional | one of | full | full \| equal \| none | Randomisation of waits, to avoid thundering herds. |
-| `source.retry.retry_on` | optional | list of integer | one of | ["timeout", "connect", 408, 429, 500, 502, 503, 504] |  | HTTP statuses and error kinds that are retried. |
+| `source.retry.retry_on` | optional | list of integer or timeout or connect | ["timeout", "connect", 408, 429, 500, 502, 503, 504] |  | HTTP statuses and error kinds that are retried. |
 | `source.retry.circuit_breaker` | optional | block | (block) |  | Fail-fast protection for a failing host. |
 | `source.retry.circuit_breaker.failures` | optional | integer | 10 | >= 1 | Consecutive failures per host before requests fail fast. |
 | `source.retry.circuit_breaker.cooldown` | optional | duration | 2m |  | How long the circuit stays open before one trial request. |
@@ -257,7 +258,7 @@
 | `streams.<name>.decode.header` | optional | boolean | null (off) |  | CSV has a header row. |
 | `streams.<name>.decode.encoding` | optional | string | null (off) |  | Text encoding (e.g. utf-8, latin-1). |
 | `streams.<name>.decode.quotechar` | optional | string | null (off) |  | CSV quote character. |
-| `streams.<name>.decode.sheet` | optional | string | integer | any | null (off) |  | Excel sheet name or index. |
+| `streams.<name>.decode.sheet` | optional | string or integer or any | null (off) |  | Excel sheet name or index. |
 | `streams.<name>.decode.header_row` | optional | integer | null (off) |  | Excel header row number. |
 | `streams.<name>.decode.line_regex` | optional | string | null (off) |  | Regex with named groups turning text lines into records. |
 | `streams.<name>.decode.hook` | optional | string | null (off) | module.path:function | `module.path:function` parsing the body into records (format: hook). |
@@ -311,7 +312,7 @@
 | `streams.<name>.incremental.param` | optional | string | null (off) |  | Request parameter that receives the window start; null = filter client-side only. |
 | `streams.<name>.incremental.param_format` | optional | string | iso |  | Format of the window start sent in `param` (iso, epoch, date('%Y-%m-%d')). |
 | `streams.<name>.incremental.end_param` | optional | string | null (off) |  | Request parameter for the window end, if the API supports an upper bound. |
-| `streams.<name>.incremental.start` | optional | string | timestamp | date | integer | any | null (off) |  | Where the first run starts (literal or expression). |
+| `streams.<name>.incremental.start` | optional | string or timestamp or date or integer or any | null (off) |  | Where the first run starts (literal or expression). |
 | `streams.<name>.incremental.lookback` | optional | duration | 1h |  | Overlap re-read on every run, to catch late updates (exact duplicates are skipped). |
 | `streams.<name>.incremental.safety_lag` | optional | duration | 1m |  | Window end stays this far behind 'now', to avoid in-flight writes. |
 | `streams.<name>.incremental.window_size` | optional | duration | null (off) |  | Split long ranges into windows of this size. |
@@ -331,7 +332,7 @@
 | `streams.<name>.parent.mode` | optional | one of | separate | separate \| embed | Land children as their own dataset, or embed them into the parent record. |
 | `streams.<name>.pii` | optional | block | (block) |  | PII protection for this stream. |
 | `streams.<name>.pii.fields` | optional | mapping → one of | {} |  | Explicit action per field path; wins over detection. |
-| `streams.<name>.pii.detect` | optional | one of | list of one of | inherit |  | Detectors for this stream: inherit the project's, none, or an explicit list. |
+| `streams.<name>.pii.detect` | optional | inherit or none or list of one of | inherit |  | Detectors for this stream: inherit the project's, none, or an explicit list. |
 | `streams.<name>.integrity` | optional | block | {} |  | Extraction-completeness checks. |
 | `streams.<name>.integrity.reconcile_total` | optional | block | null (off) |  | Compare the fetched count with the API's own total. |
 | `streams.<name>.integrity.reconcile_total.path` | optional | string | null (off) |  | JMESPath to the API's total; null = the paginator's total path. |

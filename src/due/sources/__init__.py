@@ -26,6 +26,7 @@ from due.hooks import load_hook
 from due.http.client import Fetched, HttpClient
 from due.http.request import RequestParts
 from due.paginate import PageInfo, build_paginator
+from due.resources import check_parse
 from due.sources.window import Window, incremental_params, slices
 from due.spec import models as m
 from due.spec.loader import builtin_defaults
@@ -55,6 +56,7 @@ def _json_body(response: httpx.Response) -> Any:
         text = response.text.lstrip()[:1]
         if text not in ("{", "["):
             return None
+    check_parse(len(response.content))  # refuse a body that would not fit the budget (ADR-012 §2)
     try:
         return response.json()
     except ValueError:

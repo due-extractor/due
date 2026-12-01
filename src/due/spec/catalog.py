@@ -143,7 +143,14 @@ def type_text(ann: Any, metadata: list[Any] | None = None) -> str:
         variants = _variants(core)
         if variants:
             return "block (by type)"
-        return " | ".join(type_text(a) for a in typing.get_args(core))
+        parts = []
+        for arg in typing.get_args(core):
+            arg_core = _unwrap(arg)[0]
+            if typing.get_origin(arg_core) is Literal:  # e.g. integer or auto
+                parts.append(" or ".join(str(v) for v in typing.get_args(arg_core)))
+            else:
+                parts.append(type_text(arg))
+        return " or ".join(parts)
     if isinstance(core, type) and issubclass(core, BaseModel):
         return "block"
     names = {
@@ -449,7 +456,7 @@ def render_markdown(entries: list[FieldEntry] | None = None) -> str:
             cells = [
                 f"`{e.path}`",
                 req,
-                e.type,
+                _md(e.type),
                 _md(e.default_text),
                 _md(e.rule or ""),
                 _md(e.description) + secret,

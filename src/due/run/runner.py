@@ -37,7 +37,8 @@ from due.lake.lock import LeaseLock
 from due.lake.store import Store, open_store
 from due.lake.ulid import new_ulid
 from due.lake.writer import PartInfo, PartWriter, check_destination
-from due.run.cost import CostMeter
+from due.resources import ACTIVE, Budget, Guard, resolve
+from due.run.cost import CostMeter, memory
 from due.run.planner import UnitPlan, plan_stream
 from due.run.records import (
     MISSING,
@@ -119,6 +120,8 @@ class RunResult:
     """Every event of the finished run (LLD §4.10), filled by `observe.finish`."""
     alerts: dict[str, Any] = field(default_factory=dict)
     report: str | None = None
+    budget: dict[str, Any] = field(default_factory=dict)
+    """The memory budget this run used and the limits derived from it (ADR-012 §2)."""
 
     @property
     def exit_code(self) -> int:
@@ -355,8 +358,11 @@ class UnitRunner:
         lock: LeaseLock,
         clock: Clock,
         progress: Progress | None = None,
+        budget: Budget | None = None,
     ) -> None:
         self.progress = progress
+        self.budget = budget or resolve(project.project.engine)
+        self.guard: Guard | None = None
         self.store, self.layout, self.stream, self.client = store, layout, stream, client
         self.project, self.run_id, self.lock, self.clock = project, run_id, lock, clock
         self.pii_template, self.pii = pii, pii
@@ -398,6 +404,9 @@ class UnitRunner:
         local = Path(tempfile.mkdtemp(prefix=f"due-{attempt}-"))
         self.last_cost = {}
         self._meter = CostMeter(_sample_interval()).start()
+        self.guard = Guard(self.budget, f"{unit.source}.{unit.stream}", memory)
+        self.guard.on_pressure.append(self._spill_early)
+        token = ACTIVE.set(self.guard)
         try:
             if unit.kind == "snapshot":
                 done = await self._snapshot(unit, attempt, local, result)
@@ -406,12 +415,18 @@ class UnitRunner:
             done.cost = self._cost(final=True)
             return done
         finally:
+            ACTIVE.reset(token)
             if self._meter is not None:  # the unit failed: keep its cost for the caller (last_cost)
                 self._cost(final=True)
             for spill in self._spills:  # an open SQLite file can't be deleted on Windows
                 spill.close()
             self._spills.clear()
             shutil.rmtree(local, ignore_errors=True)
+
+    def _spill_early(self) -> None:
+        """Memory pressure: move this unit's in-memory maps to disk now (ADR-012 §2)."""
+        for spill in self._spills:
+            spill.spill_now()
 
     def _cost(self, *, final: bool = False) -> dict[str, Any]:
         """The unit's cost so far: memory, CPU and time from the meter, requests and 429s from the client."""
@@ -444,13 +459,15 @@ class UnitRunner:
         L, stream = self.layout, self.stream
         dest = stream.destination
         cp: dict[str, Any] = (resume or {}).get("checkpoint") or {}
-        group_bytes = int(self.project.project.engine.parquet_row_group_bytes)
+        group_bytes = self.budget.row_group_bytes
+        batch_rows = self.budget.convert_batch_rows
         writer = PartWriter(
             local / "data",
             dest,
             on_part=self._uploader(attempt, "data"),
             parts=[PartInfo(**p) for p in cp.get("parts", [])],
             row_group_bytes=group_bytes,
+            convert_batch_rows=batch_rows,
         )
         rejected = PartWriter(
             local / "rejected",
@@ -458,12 +475,12 @@ class UnitRunner:
             on_part=self._uploader(attempt, "rejected"),
             parts=[PartInfo(**p) for p in cp.get("rejected_parts", [])],
             row_group_bytes=group_bytes,
+            convert_batch_rows=batch_rows,
         )
         inc = stream.incremental
-        engine = self.project.project.engine
         index = None
         if inc:
-            index_spill = SpillMap(engine.keyindex_memory_rows, local, "keyindex")
+            index_spill = SpillMap(self.budget.keyindex_rows, local, "keyindex")
             self._spills.append(index_spill)
             index = KeyIndex.load(self.store, L.keys(unit.partition), unit.seq, index_spill)
         if index is not None and unit.kind == "explicit":
@@ -515,6 +532,8 @@ class UnitRunner:
                 if page.reported_total is not None:
                     reported[page.total_kind] = reported.get(page.total_kind, 0) + page.reported_total
                 self.lock.renew()
+                if self.guard is not None:
+                    self.guard.check(f"on page {work.counts['pages']}")
                 for raw in page.records:
                     self._record(raw, work, writer, rejected, index, window, ctx, extracted_at)
                 if self.progress is not None:
@@ -665,8 +684,7 @@ class UnitRunner:
 
     def _seen(self, local: Path, attempt: str, checkpoint: dict[str, Any] | None) -> SpillMap:
         """The attempt's dedup map; on resume, rebuilt from the checkpoint's segments in order."""
-        engine = self.project.project.engine
-        seen = SpillMap(engine.dedup_memory_records, local, "seen", track_dirty=self.resumable())
+        seen = SpillMap(self.budget.dedup_keys, local, "seen", track_dirty=self.resumable())
         self._spills.append(seen)
         if checkpoint is not None:
             staged = self.layout.staging(attempt)
@@ -725,7 +743,8 @@ class UnitRunner:
             local / "data",
             dest,
             on_part=self._uploader(attempt, "data"),
-            row_group_bytes=int(self.project.project.engine.parquet_row_group_bytes),
+            row_group_bytes=self.budget.row_group_bytes,
+            convert_batch_rows=self.budget.convert_batch_rows,
         )
         manifest = self._manifest(unit, attempt)
         self.store.put_if_absent(L.manifest(attempt), manifest)
@@ -744,6 +763,8 @@ class UnitRunner:
             async for page in stream_pages:
                 counts["pages"] += 1
                 self.lock.renew()
+                if self.guard is not None:
+                    self.guard.check(f"on page {counts['pages']}")
                 for raw in page.records:
                     counts["fetched"] += 1
                     key = record_key(raw, stream.primary_key)
@@ -1014,6 +1035,7 @@ async def run_project(
     clock = clock or Clock()
     run_id = new_ulid(clock.wall())
     run_meter = CostMeter(_sample_interval()).start()
+    budget = resolve(project.project.engine)
     resolver = project_resolver(project, env)
     lakes = Lakes(project, resolver)
     store = lakes.project_lake
@@ -1032,8 +1054,9 @@ async def run_project(
         )
     salt = resolver.resolve(project.project.pii.salt) if project.project.pii.salt else ""
     ctx = _RunContext(
-        project, lakes, result, run_id, now, engine, salt, clock, dry_run, windows, retry, progress
+        project, lakes, result, run_id, now, engine, salt, clock, dry_run, windows, retry, progress, budget
     )
+    result.budget = budget.as_dict()
     if progress is not None:
         progress({"event": "run.started", "run_id": run_id, "dry_run": dry_run})
     for src_name, names in chosen.items():
@@ -1065,6 +1088,7 @@ async def run_project(
             "warnings": result.warnings,
             "units": [asdict(u) for u in result.units],
             "cost": _run_cost(run_meter.stop(), result.units),
+            "budget": result.budget,
         }
         await observe.finish(project, result, summary, store, resolver, chosen, notify_transport)
         store.write_json(run_summary(run_id), summary)
@@ -1089,6 +1113,7 @@ class _RunContext:
     windows: Mapping[tuple[str, str], list[Window]] | None
     retry: RetryPlan | None
     progress: Progress | None = None
+    budget: Budget | None = None
 
     def _tell(self, event: str, unit: UnitResult) -> None:
         if self.progress is not None:
@@ -1196,6 +1221,7 @@ class _RunContext:
                 lock=lock,
                 clock=self.clock,
                 progress=self.progress,
+                budget=self.budget,
             )
             for unit in units:
                 if unit.up_to_date:
