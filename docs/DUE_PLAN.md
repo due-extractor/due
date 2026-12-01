@@ -381,6 +381,9 @@ All APIs below responded on 2026-11-27.
      - Every request reserves the next slot for its host in an SQLite file in DUE's per-user state directory (`DUE_STATE_DIR`, default `~/.cache/due`). The schedule is GCRA: a token bucket's rate and burst, across processes. Server holds (Retry-After) are shared too.
      - If the store can't be used, DUE falls back to per-process limiting with a warning; it never fails a run.
      - Acceptance test: three parallel `due run` processes against an API allowing 20 req/s in total. With `machine`: 48 requests, **0 rejected**. With `process`: 51 requests, 3 rejected.
+     - Found by CI right after the stage 4 commit, and fixed: when several processes created the store at once, switching it to WAL mode could fail with "database is locked". One process then fell back to per-process limiting for the whole run (Windows/py3.14: 2 of 50 requests rejected).
+       - Lock errors are now treated as temporary and retried with a short jittered pause, up to the lock timeout, both when opening and when reserving.
+       - Measured: about 1 failing run in 14–22 before the fix, 0 in 40 after.
      - Coordination across machines (pods on different hosts) stays out of scope for v1, as ADR-012 says.
   5. **Orchestrators:** `due plan --json --capacity auto` gives slots per table; `due schedule export --to airflow` gives one task per table, dependencies, pool slots and pool size.
   6. **Validation:** repeat the Airflow experiments A, B and D on the test VM, and measure on x86 Linux. Gate: every table commits; peak memory ≤ budget in every perf case; 0 throttled requests when parallel tasks share an API on one machine; weighted scheduling at least as fast as a fixed pool.

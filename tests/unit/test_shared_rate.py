@@ -73,6 +73,9 @@ def test_limiters_in_two_clients_share_one_schedule(tmp_path: Path) -> None:
     before = clock.now
     asyncio.run(two.acquire())  # ...makes the other wait too
     assert clock.now - before >= 2.0
+    for r in (one, two):
+        assert r.shared is not None
+        r.shared.close()
 
 
 def test_state_dir_and_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -87,3 +90,46 @@ def test_state_dir_and_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
 def test_host_key() -> None:
     assert _host_key("HTTPS://API.Example.com/v1/") == "https://api.example.com"
     assert _host_key("http://127.0.0.1:8090/crm") == "http://127.0.0.1:8090"
+
+
+def test_a_briefly_locked_store_is_retried_not_abandoned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Several processes creating the file at once can get 'database is locked' (seen in CI)."""
+    import sqlite3
+
+    from due.http import shared_rate
+
+    real_connect = sqlite3.connect
+    failures = {"open": 2}
+
+    def flaky_connect(*args: object, **kwargs: object) -> sqlite3.Connection:
+        if failures["open"]:
+            failures["open"] -= 1
+            raise sqlite3.OperationalError("database is locked")
+        return real_connect(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(shared_rate.sqlite3, "connect", flaky_connect)
+    slots = SharedSlots("https://api.test", tmp_path / "s.sqlite")  # opened on the third try
+    assert failures["open"] == 0
+    calls = {"n": 0}
+    real_reserve = slots._reserve
+
+    def flaky_reserve(now: float, rate: float | None, burst: float) -> float:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return real_reserve(now, rate, burst)
+
+    monkeypatch.setattr(slots, "_reserve", flaky_reserve)
+    assert slots.reserve(10.0, rate=1, burst=1) == 0.0 and calls["n"] == 2  # retried once, then fine
+    slots.close()
+
+
+def test_a_real_error_is_not_retried(tmp_path: Path) -> None:
+    import sqlite3
+
+    slots = SharedSlots("https://api.test", tmp_path / "s.sqlite")
+    with pytest.raises(sqlite3.Error):
+        slots._retry(lambda: (_ for _ in ()).throw(sqlite3.DatabaseError("file is not a database")))
+    slots.close()

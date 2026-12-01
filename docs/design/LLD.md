@@ -348,7 +348,7 @@ release: delete lock.json if owner matches
   - It uses GCRA on wall-clock time: `start = max(now, hold, tat − (burst−1)/rate)` and `tat = max(tat, start) + 1/rate`.
   - The caller sleeps `start − now`, combined with any local hold.
 - **Holds:** `hold()` also writes `hold = max(hold, until)`, so a server back-off seen by one process applies to all.
-- **Failures:** any SQLite error switches that limiter back to the per-process token bucket, with a warning.
+- **Failures:** "locked" and "busy" errors are transient. They're retried with a jittered `shared_rate_retry_pause`, up to the lock timeout, when opening (switching to WAL can't always wait for other processes) and when reserving. Any other or persistent SQLite error switches that limiter back to the per-process token bucket, with a warning.
 - **Scope:** coordination is per machine and per user; processes on different hosts aren't coordinated (v2).
 
 **Concurrency inside a run (M9 stage 3, ADR-012 §3):**

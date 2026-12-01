@@ -24,7 +24,8 @@ from tests.e2e.test_workflows import DUE
 
 pytestmark = pytest.mark.e2e
 
-LIMIT = 20  # requests per second, shared by every caller (like a real API key's limit)
+LIMIT = 20  # requests per second the API allows, shared by every caller (like a real API key's limit)
+CONFIGURED = LIMIT  # DUE is told the exact limit: any coordination slip shows up as a 429
 PAGES = 15  # per table: 3 tables x 15 = 45 requests, so ~2 s at 20/s when shared properly
 
 
@@ -88,7 +89,7 @@ def project(root: Path, url: str, scope: str) -> Path:
     )
     (root / "sources" / "api.yaml").write_text(
         f"spec_version: 1\nsource:\n  name: api\n  base_url: {url}\n"
-        f"  rate_limit: {{ requests_per_second: {LIMIT}, burst: 5, scope: {scope} }}\n"
+        f"  rate_limit: {{ requests_per_second: {CONFIGURED}, burst: 5, scope: {scope} }}\n"
         f"streams:\n{streams}",
         encoding="utf-8",
     )
@@ -113,7 +114,7 @@ def test_parallel_processes_share_the_api_limit(tmp_path: Path, scope: str) -> N
         api.close()
     print(f"scope={scope}: {api.requests} requests, {api.throttled} rejected (429)")
     if scope == "machine":
-        assert api.throttled == 0, f"{api.throttled} of {api.requests} requests were rejected"
+        assert api.throttled == 0, f"{api.throttled} of {api.requests} rejected; outputs: {outputs}"
         assert api.requests == 3 * (PAGES + 1)
     else:  # each process thinks it has the whole limit: together they exceed it
         assert api.throttled > 0, "expected rejections without a shared limit"

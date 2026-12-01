@@ -17,10 +17,22 @@ from __future__ import annotations
 
 import logging
 import os
+import random
 import sqlite3
+import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import TypeVar
 
 log = logging.getLogger("due.http")
+T = TypeVar("T")
+
+
+def _transient(exc: sqlite3.Error) -> bool:
+    """'database is locked' / 'busy': another process holds the file for a moment; try again."""
+    text = str(exc).lower()
+    return isinstance(exc, sqlite3.OperationalError) and ("locked" in text or "busy" in text)
+
 
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS slots ("
@@ -41,18 +53,44 @@ class SharedSlots:
         self.host = host
         self.path = path or state_dir() / "rate-slots.sqlite"
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        if timeout_s is None:
-            from due.spec.loader import builtin_defaults
-            from due.units import parse_duration
+        from due.spec.loader import builtin_defaults
+        from due.units import parse_duration
 
-            raw = builtin_defaults()["internal"]["http"]["shared_rate_lock_timeout"]
-            timeout_s = parse_duration(raw).total_seconds()
-        self._db = sqlite3.connect(self.path, timeout=timeout_s, isolation_level=None)
-        self._db.execute("PRAGMA journal_mode = WAL")  # readers never block the writer
-        self._db.execute(_SCHEMA)
+        http = builtin_defaults()["internal"]["http"]
+        if timeout_s is None:
+            timeout_s = parse_duration(http["shared_rate_lock_timeout"]).total_seconds()
+        self.timeout_s = timeout_s
+        self._pause = parse_duration(http["shared_rate_retry_pause"]).total_seconds()
+        self._db = self._retry(self._open)
+
+    def _open(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self.path, timeout=self.timeout_s, isolation_level=None)
+        try:
+            # switching to WAL needs a moment of exclusive access: when several processes create the
+            # file at once, SQLite may answer "locked" without waiting (found in CI); _retry handles it
+            db.execute("PRAGMA journal_mode = WAL")  # readers never block the writer
+            db.execute(_SCHEMA)
+        except BaseException:
+            db.close()
+            raise
+        return db
+
+    def _retry(self, attempt: Callable[[], T]) -> T:
+        """Run `attempt`, retrying transient lock errors (short random pause) until the lock timeout."""
+        deadline = time.monotonic() + self.timeout_s
+        while True:
+            try:
+                return attempt()
+            except sqlite3.Error as exc:
+                if not _transient(exc) or time.monotonic() >= deadline:
+                    raise
+                time.sleep(self._pause * (1 + random.random()))
 
     def reserve(self, now: float, rate: float | None, burst: float) -> float:
         """Reserve the next slot; returns the seconds to wait before sending (0 = send now)."""
+        return self._retry(lambda: self._reserve(now, rate, burst))
+
+    def _reserve(self, now: float, rate: float | None, burst: float) -> float:
         db = self._db
         db.execute("BEGIN IMMEDIATE")  # one writer at a time across processes
         try:
@@ -77,6 +115,9 @@ class SharedSlots:
 
     def hold_until(self, until: float) -> None:
         """Every process waits until `until` (a server said so: Retry-After, X-RateLimit-Reset)."""
+        self._retry(lambda: self._hold(until))
+
+    def _hold(self, until: float) -> None:
         self._db.execute(
             "INSERT INTO slots (host, tat, hold) VALUES (?, ?, ?) "
             "ON CONFLICT (host) DO UPDATE SET hold = max(hold, excluded.hold)",

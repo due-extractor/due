@@ -115,6 +115,7 @@ class RateLimiter:
             wait = self.shared.reserve(self.clock.wall(), self.rate, max(self.capacity, 1.0))
         except sqlite3.Error as exc:
             log.warning("shared rate limit failed (%s); limiting per process from now on", exc)
+            self.shared.close()
             self.shared = None
             return False
         local_hold = self._hold_until - self.clock.monotonic()

@@ -166,6 +166,7 @@ internal:
     ratelimit_remaining_fraction: 0.05   # pause when X-RateLimit-Remaining falls below 5% of the limit
     retry_after_max: 15m                 # never sleep longer than this for one Retry-After / reset
     shared_rate_lock_timeout: 5s         # wait this long for the machine-wide rate slots (rate_limit.scope: machine)
+    shared_rate_retry_pause: 20ms        # pause (plus random jitter) between tries when the slots file is briefly locked
     oauth2_expiry_skew: 30s              # refresh OAuth2 tokens this long before they expire
     oauth2_default_ttl: 1h               # token lifetime when the server sends no expires_in
     error_body_chars: 300                # response text kept in error messages (redacted)
