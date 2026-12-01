@@ -130,12 +130,23 @@ def record_metrics(meter: Any, summary: dict[str, Any]) -> None:
     fetched = meter.create_counter("due.records.fetched", unit="{record}")
     units = meter.create_counter("due.units", unit="{unit}")
     duration = meter.create_histogram("due.run.duration", unit="s")
+    peak = meter.create_histogram("due.unit.peak_memory", unit="MiBy")
+    cpu = meter.create_histogram("due.unit.cpu_time", unit="s")
+    requests = meter.create_counter("due.http.requests", unit="{request}")
+    throttled = meter.create_counter("due.http.throttled", unit="{request}")
     for u in summary.get("units", []):
         attrs = {"source": u.get("source"), "stream": u.get("stream"), "status": u.get("status")}
         counts = u.get("counts") or {}
         written.add(int(counts.get("written", 0)), attrs)
         fetched.add(int(counts.get("fetched", 0)), attrs)
         units.add(1, attrs)
+        cost = u.get("cost") or {}
+        if isinstance(cost.get("peak_mb"), int | float):
+            peak.record(float(cost["peak_mb"]), attrs)
+        if isinstance(cost.get("cpu_s"), int | float):
+            cpu.record(float(cost["cpu_s"]), attrs)
+        requests.add(int(cost.get("requests", 0)), attrs)
+        throttled.add(int(cost.get("throttled", 0)), attrs)
     started, finished = summary.get("started_at"), summary.get("finished_at")
     if started and finished:
         seconds = (datetime.fromisoformat(finished) - datetime.fromisoformat(started)).total_seconds()

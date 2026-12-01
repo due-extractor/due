@@ -236,6 +236,8 @@ class HttpClient:
                     failures = await self._after_failure(request, failures, f"{kind} ({type(exc).__name__})")
                     continue
             status = response.status_code
+            if status == httpx.codes.TOO_MANY_REQUESTS:
+                self.limits.count_throttled()
             self.rate.observe(response.headers, _json_or_none(response) if self.rate.backoff_field else None)
             if status == httpx.codes.NOT_MODIFIED and conditional != "none":
                 self.circuit.record_success()

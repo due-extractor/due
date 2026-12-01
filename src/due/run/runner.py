@@ -37,6 +37,7 @@ from due.lake.lock import LeaseLock
 from due.lake.store import Store, open_store
 from due.lake.ulid import new_ulid
 from due.lake.writer import PartInfo, PartWriter, check_destination
+from due.run.cost import CostMeter
 from due.run.planner import UnitPlan, plan_stream
 from due.run.records import (
     MISSING,
@@ -101,6 +102,8 @@ class UnitResult:
     resumed: bool = False
     integrity: list[dict[str, Any]] = field(default_factory=list)
     events: list[dict[str, Any]] = field(default_factory=list)
+    cost: dict[str, Any] = field(default_factory=dict)
+    """peak_mb, cpu_s, wall_s, requests, throttled (ADR-012 §1); also kept for failed units."""
 
 
 @dataclass
@@ -262,12 +265,27 @@ def recover(store: Store, layout: StreamLayout) -> tuple[list[str], dict[str, di
                     after,
                     manifest.get("snapshot_at"),
                     (manifest.get("counts") or {}).get("fetched"),
+                    manifest.get("cost"),
                 )
                 changed = True
                 notes.append(f"rolled state forward to attempt {pointer['attempt']} (window {win})")
         if changed:
             store.put_if_match(layout.state(slug), state, version)
     return notes, resumable
+
+
+def _run_cost(figures: dict[str, Any], units: list[UnitResult]) -> dict[str, Any]:
+    """The whole run: the process meter, at least the highest unit peak, and every unit's requests."""
+    peaks = [u.cost["peak_mb"] for u in units if isinstance(u.cost.get("peak_mb"), int | float)]
+    if peaks and (figures.get("peak_mb") is None or max(peaks) > figures["peak_mb"]):
+        figures["peak_mb"] = max(peaks)  # the run meter samples coarsely; a unit may have seen higher
+    figures["requests"] = sum(int(u.cost.get("requests", 0)) for u in units)
+    figures["throttled"] = sum(int(u.cost.get("throttled", 0)) for u in units)
+    return figures
+
+
+def _sample_interval() -> float:
+    return parse_duration(builtin_defaults()["internal"]["resources"]["sample_interval"]).total_seconds()
 
 
 def advance(
@@ -278,6 +296,7 @@ def advance(
     watermark: Any,
     snapshot_at: str | None = None,
     fetched: int | None = None,
+    cost: Mapping[str, Any] | None = None,
 ) -> None:
     windows = state.setdefault("windows", {})
     windows[window_id] = {"seq": seq, "attempt": attempt}
@@ -295,7 +314,10 @@ def advance(
     if snapshot_at is not None:
         state["last_snapshot"] = {"seq": seq, "at": snapshot_at}
     elif fetched is not None:  # volume_collapse baseline (SPEC §3.8): recent committed counts
-        history = [*state.get("history", []), {"window": window_id, "fetched": fetched}]
+        entry: dict[str, Any] = {"window": window_id, "fetched": fetched}
+        if cost:
+            entry["cost"] = dict(cost)  # what this table needed last time (ADR-012 §1)
+        history = [*state.get("history", []), entry]
         state["history"] = history[-int(builtin_defaults()["internal"]["lake"]["history_runs_kept"]) :]
     state["updated_at"] = datetime.now(UTC).isoformat()
     state["format"] = 1
@@ -341,6 +363,8 @@ class UnitRunner:
         self.hash_chars = int(builtin_defaults()["internal"]["lake"]["key_hash_chars"])
         self.spec_hash = spec_hash(stream)
         self._spills: list[SpillMap] = []
+        self._meter: CostMeter | None = None
+        self.last_cost: dict[str, Any] = {}
 
     def resumable(self) -> bool:
         s = self.stream
@@ -372,15 +396,35 @@ class UnitRunner:
         flagged = dict(((resume or {}).get("checkpoint") or {}).get("pii_flagged") or {})
         self.pii = replace(self.pii_template, flagged=flagged, events=[], hashed=False)  # per unit
         local = Path(tempfile.mkdtemp(prefix=f"due-{attempt}-"))
+        self.last_cost = {}
+        self._meter = CostMeter(_sample_interval()).start()
         try:
             if unit.kind == "snapshot":
-                return await self._snapshot(unit, attempt, local, result)
-            return await self._extract(unit, attempt, local, result, parents, resume)
+                done = await self._snapshot(unit, attempt, local, result)
+            else:
+                done = await self._extract(unit, attempt, local, result, parents, resume)
+            done.cost = self._cost(final=True)
+            return done
         finally:
+            if self._meter is not None:  # the unit failed: keep its cost for the caller (last_cost)
+                self._cost(final=True)
             for spill in self._spills:  # an open SQLite file can't be deleted on Windows
                 spill.close()
             self._spills.clear()
             shutil.rmtree(local, ignore_errors=True)
+
+    def _cost(self, *, final: bool = False) -> dict[str, Any]:
+        """The unit's cost so far: memory, CPU and time from the meter, requests and 429s from the client."""
+        if self._meter is None:
+            return dict(self.last_cost)
+        figures = self._meter.stop() if final else self._meter.snapshot()
+        if final:
+            self._meter = None
+        limits = self.client.limits
+        cost = {**figures, "requests": limits.requests, "throttled": limits.throttled}
+        if final:
+            self.last_cost = cost
+        return cost
 
     def _uploader(self, attempt: str, kind: str) -> Callable[[PartInfo, Path], None]:
         prefix = f"{self.layout.staging(attempt)}/{kind}"
@@ -788,7 +832,7 @@ class UnitRunner:
             path=data_dir,
             coercions=sorted({c for pi in parts for c in pi.coercions}),
         )
-        manifest.update(checkpoint=None, committing=True)  # a committing attempt is never resumed
+        manifest.update(checkpoint=None, committing=True, cost=self._cost())  # never resumed; cost so far
         s.write_json(L.manifest(attempt), manifest)
         fault("after_manifest_staged")
         pointer_path = L.pointer(unit.partition, unit.window_id)
@@ -839,6 +883,7 @@ class UnitRunner:
             watermark,
             manifest.get("snapshot_at"),
             counts.get("fetched"),
+            manifest.get("cost"),
         )
         s.put_if_match(L.state(unit.partition), state, version)  # LAST: state never ahead of data (G3)
         fault("after_state")
@@ -968,6 +1013,7 @@ async def run_project(
 
     clock = clock or Clock()
     run_id = new_ulid(clock.wall())
+    run_meter = CostMeter(_sample_interval()).start()
     resolver = project_resolver(project, env)
     lakes = Lakes(project, resolver)
     store = lakes.project_lake
@@ -1018,9 +1064,12 @@ async def run_project(
             "exit_code": result.exit_code,
             "warnings": result.warnings,
             "units": [asdict(u) for u in result.units],
+            "cost": _run_cost(run_meter.stop(), result.units),
         }
         await observe.finish(project, result, summary, store, resolver, chosen, notify_transport)
         store.write_json(run_summary(run_id), summary)
+    else:
+        run_meter.stop()
     if progress is not None:
         progress({"event": "run.finished", "run_id": run_id, "exit_code": result.exit_code})
     return result
@@ -1165,8 +1214,10 @@ class _RunContext:
             self.result.units.append(await runner.run(unit, parents))
         except LimitExceeded as exc:
             self.result.units.append(self._unit(src, name, unit, "limit", str(exc)))
+            self.result.units[-1].cost = dict(runner.last_cost)
         except DueError as exc:
             self.result.units.append(self._unit(src, name, unit, "failed", str(exc)))
+            self.result.units[-1].cost = dict(runner.last_cost)
 
     def _adopt(
         self,

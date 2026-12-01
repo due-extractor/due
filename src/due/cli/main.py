@@ -5,7 +5,7 @@ from __future__ import annotations
 import errno
 import os
 import sys
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -28,7 +28,7 @@ from due.errors import (
 from due.spec.loader import PROJECT_FILE, builtin_defaults, load_project
 from due.spec.merge import Origins, get_path
 from due.spec.validate import validate as run_validate
-from due.units import format_duration
+from due.units import format_duration, format_seconds
 
 app = typer.Typer(
     name="due",
@@ -442,7 +442,20 @@ def runs_cmd(
         out.print("no runs yet")
         return
     table = Table(pad_edge=False, title=f"last {len(summaries)} run(s)", title_justify="left")
-    for col in ("run", "started", "profile", "exit", "units", "failed", "written", "events", "alerts"):
+    cols = (
+        "run",
+        "started",
+        "profile",
+        "exit",
+        "units",
+        "failed",
+        "written",
+        "peak MB",
+        "time",
+        "events",
+        "alerts",
+    )
+    for col in cols:
         table.add_column(col, overflow="fold")
     for s in summaries:
         units = s.get("units", [])
@@ -460,10 +473,27 @@ def runs_cmd(
             str(len(units)),
             str(bad),
             f"{written:,}",
+            _peak_text(s),
+            _duration_text(s),
             str(noisy),
             escape(sent),
         )
     out.print(table)
+
+
+def _peak_text(summary: dict[str, Any]) -> str:
+    """The run's peak memory (runs from before 1.0 carry none: '-')."""
+    peak = (summary.get("cost") or {}).get("peak_mb")
+    return f"{peak:,.0f}" if isinstance(peak, int | float) else "-"
+
+
+def _duration_text(summary: dict[str, Any]) -> str:
+    try:
+        started = datetime.fromisoformat(str(summary["started_at"]))
+        finished = datetime.fromisoformat(str(summary["finished_at"]))
+    except (KeyError, ValueError):
+        return "-"
+    return format_seconds((finished - started).total_seconds())
 
 
 @app.command("report")

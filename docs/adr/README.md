@@ -13,5 +13,6 @@
 | [009](ADR-009-small-core-extras.md) | Small core, optional extras | Accepted |
 | [010](ADR-010-delegated-scheduling.md) | Scheduling delegated to the OS or orchestrators | Accepted |
 | [011](ADR-011-no-hardcoding.md) | No hard-coded behaviour; one defaults file | Accepted |
+| [012](ADR-012-resource-aware-execution.md) | Resource-aware execution: cost history, memory budget, shared API limits | Accepted (extends 003, 010) |
 
 Format: Context → Decision → Consequences. Change an accepted ADR by adding a new ADR that supersedes it.

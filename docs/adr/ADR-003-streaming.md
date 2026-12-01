@@ -15,6 +15,7 @@ The legacy extractor kept every record in memory (`all_records`). Sources range 
 - Large file downloads are streamed to a temp file, then decoded in streaming mode (CSV, NDJSON, XML iterparse, Parquet row groups).
 
 ## Consequences
+- **Superseded in part by [ADR-012](ADR-012-resource-aware-execution.md) (2026-12-01):** the fixed 200 MB target becomes a per-process memory budget (`engine.memory`), with recorded per-table costs and resource-aware scheduling. The streaming design here is unchanged.
 - The target is memory under 200 MB regardless of source size. It is verified by a perf test of 1M records.
 - Spill to SQLite uses only the standard library, so there's no new dependency.
 

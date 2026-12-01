@@ -342,6 +342,17 @@ release: delete lock.json if owner matches
 
 **Run summary `<root>/_due/runs/<run_id>.json`:** the RunPlan, per-unit results (manifest refs and errors), events, exit code and the DUE version.
 
+**Cost (M9 stage 1, ADR-012 §1):**
+- **Fields:** every unit result has `cost: {peak_mb, cpu_s, wall_s, requests, throttled}`.
+- **Measurement:** `due.run.cost.CostMeter` samples resident memory every `internal.resources.sample_interval`, and the OS peak counter catches spikes between samples. CPU is the process CPU time. Requests and 429s come from the unit's `LimitTracker`.
+- **Where it's kept:**
+  - **failed and limited units** keep their cost;
+  - the **committed manifest** records it as `cost`, so a state roll-forward after a crash keeps it;
+  - each **state `history` entry** stores it, so later runs and orchestrators can read what the table needed;
+  - the **run summary** has a run-level `cost`: the process meter, at least the highest unit peak, and totals of requests and 429s.
+- **Where it's shown:** `due runs` (peak MB, time), the HTML report (peak tile; per-unit memory, CPU, time, requests (429)) and OTel (`due.unit.peak_memory`, `due.unit.cpu_time`, `due.http.requests`, `due.http.throttled`).
+- **Accuracy:** units run one at a time within a process, so a unit's figures are its own. On the test VM they matched an external measurement of the process exactly.
+
 **Event (also the alert input and the log record):**
 ```json
 {"ts": "…", "event": "integrity.failed", "severity": "error", "run_id": "…", "source": "github", "stream": "issues",

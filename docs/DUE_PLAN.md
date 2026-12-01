@@ -211,7 +211,14 @@ Each subsection of section 4 is a functional requirement group. **FR-4.1 to FR-4
 
 ### Non-functional
 - **NFR1. Lightweight:** the core install has at most ~10 direct dependencies, and `pipx install due-extractor` finishes in under 30 s. No server, database or Docker required.
-- **NFR2. Fast:** async I/O, and streaming keeps memory under 200 MB whatever the source size. The UI and CLI start in under 1 s.
+- **NFR2. Fast and resource-aware** (revised by Change 9):
+  - async I/O; streaming keeps memory **flat whatever the source size**;
+  - each DUE process stays within a **memory budget** (`engine.memory`, auto-detected in containers, 512 MB otherwise);
+  - every table's measured cost (memory, CPU, requests, time) is recorded so DUE and orchestrators schedule by evidence;
+  - parallel tasks share each API's rate budget on a machine;
+  - the UI and CLI start in under 1 s.
+
+  (Originally: "memory under 200 MB whatever the source size".)
 - **NFR3. Idempotent runs:** re-running the same window produces the same output, and state is never ahead of the data.
 - **NFR4. Cross-platform:** Windows, macOS and Linux, with no absolute paths. Python 3.12 minimum.
 - **NFR5. Easy setup:** a new user can go from install to the first successful extraction of a public API in **under 5 minutes** with `due ui` or `due init`.
@@ -353,6 +360,14 @@ All APIs below responded on 2026-11-27.
 - **M7. Developer UX** ✅ (2026-11-28; every command run against real APIs on Windows and Linux, while `schedule add` is tested with mocks and dry runs only): `init` (URL/curl/HAR/Postman/OpenAPI), `doctor`, `test`, `plan`, `preview`, `discover`, `query`, `diff`, `state`, `schedule`.
 - **M8. Local UI** ✅ (2026-11-28; wizard, editor, live runs and settings driven against real APIs on Windows and Linux; a real schedule registration from the UI is not yet tested): `due ui` with spec builder, live preview, integrity and PII, alerts, destination and schedule screens.
 
+- **M9. Resource-aware execution** (Change 9, ADR-012; part of 1.0): built and verified in stages.
+  1. ✅ **Cost recording** (2026-12-01): per-table peak memory, CPU seconds, requests and 429s, and wall time, in the run summary, manifest, state history, report, `due runs` and OTel. On the test VM, DUE's own peak matched an external measurement exactly for three tables (159.5 / 186.3 / 331.7 MB).
+  2. **Memory budget:** `engine.memory` with auto-detection; internal limits derived from it; runtime guard (adapt, then clean failure); large-response check before parsing. The perf tier asserts **per budget** (256 MB and 1 GB, 1 and 4 tables) on x86 Linux, ARM Linux and Windows, replacing the fixed 200 MB assertion.
+  3. **Concurrency inside one `due run`, resource-aware.** Found 2026-12-01: units currently run **one at a time**, because `run.max_concurrency` is declared but was never built. This stage builds it, admitting units within the memory budget and the CPU available.
+  4. **Machine-wide shared rate budget** per API host (`rate_limit.scope: machine`).
+  5. **Orchestrators:** `due plan --json --capacity auto` gives slots per table; `due schedule export --to airflow` gives one task per table, dependencies, pool slots and pool size.
+  6. **Validation:** repeat the Airflow experiments A, B and D on the test VM, and measure on x86 Linux. Gate: every table commits; peak memory ≤ budget in every perf case; 0 throttled requests when parallel tasks share an API on one machine; weighted scheduling at least as fast as a fixed pool.
+
 ### Staged releases (approved 2026-11-27)
 Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase 4 testing for its own scope, and the full test pass gates 1.0.
 
@@ -363,7 +378,7 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 | **0.5** ✅ `v0.5.0` on PyPI as `due-extractor`, 2026-11-28 | M5 + M6: integrity checks, PII, alerting, HTML report | Trusted, monitored extraction |
 | **0.7** ✅ `v0.7.0` on PyPI as `due-extractor`, 2026-11-28 | M7: `init`, `doctor`, `test`, `plan`, `preview`, `query`, `diff`, `schedule` | Fast setup and easy maintenance |
 | **0.9** ✅ `v0.9.0` on PyPI as `due-extractor`, 2026-11-28 | M8: `due ui` | No-code users; v1 feature-complete beta |
-| **1.0** | Hardening: full Phase 4 across all tiers, docs site, spec format frozen | Stable public release |
+| **1.0** | M9 (resource-aware execution) + hardening: full Phase 4 across all tiers, docs site, spec format frozen | Stable public release |
 
 **Rules:**
 - **Before 1.0,** `spec_version` may change. Each breaking change ships with `due migrate` and a changelog note.
@@ -396,6 +411,23 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 - Added the rerun-safety guarantees G1–G7 with `due retry`.
 - Added to v2: Kafka destination, `due compact`.
 - Recorded that real-time streaming is a non-goal (Kafka's job).
+
+**Change 9, 2026-12-01 (approved): resource-aware execution replaces the fixed 200 MB memory target.**
+- **Why:** DUE is general-purpose. It must fit any environment, from small containers to large shared Airflow workers, without hand-tuned or fixed values.
+  - A fixed 200 MB failed in practice: Parquet on x86 Linux measured 206–209 MB.
+  - The Airflow experiment on the test VM ([2026-12-01](experiments/2026-12-01-airflow-resources.md)) showed that concurrency, not table count, decides resources, along three axes: memory, CPU and shared API limits.
+  - Per-table cost varies about 6× but is stable from run to run, so it can be measured and reused.
+- **Decision:** [ADR-012](adr/ADR-012-resource-aware-execution.md).
+  - Per-table **cost history**: memory, CPU, requests and time.
+  - **One memory budget** (`engine.memory: auto | <size>`): detected in containers, 512 MB otherwise, with a runtime guard and a clean failure.
+  - **Resource-aware concurrency** inside a run.
+  - A **machine-wide shared rate budget per API** (`rate_limit.scope`).
+  - **Orchestrator integration:** `due plan --json` slots per table, and `due schedule export --to airflow` with one task per table and weighted pool slots.
+- **NFR2 revised** (section 5). Spec additions `engine.memory` and `rate_limit.scope` are additive (not breaking) and land before the spec freeze. Delivered as milestone **M9**, part of 1.0.
+- **Answers to the deployment questions:**
+  - Tables beyond the parallel limit queue and start as slots free.
+  - Resources are sized by what runs concurrently, not by table count.
+  - Every limit is detected, measured or derived, never fixed.
 
 **Change 8, 2026-11-28 (approved): the PyPI distribution name is `due-extractor`.**
 - `due` was already registered on PyPI by someone else, with no releases left.
@@ -437,7 +469,8 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
   - **Defaults changed** from measurement (not breaking): `dedup_memory_records` and `keyindex_memory_rows` 500k → 200k, `parquet_row_group_bytes` 64 MB → 16 MB (Arrow bytes).
 - **Found by the live tier, fixed:** a 429 whose `Retry-After` was longer than `retry_after_max` (NASA's `DEMO_KEY`: 5h 45m) was retried after each capped 15m wait. One request could hang for about 2½ hours. Now it fails in seconds with `RateLimitedError` (the wait and when to run again), and the live connector test skips in that case.
 - **Still open for 1.0:**
-  - the `keyindex_max_rows` warning (LLD §4.4) and `retry.stream_attempts`: both are settings that were never built;
+  - **M9, resource-aware execution** (Change 9). Until stage 2 lands, the nightly Parquet perf case fails on x86 (206–209 MB vs the old fixed 200 MB);
+  - the `keyindex_max_rows` warning (LLD §4.4) and `retry.stream_attempts`: both are settings that were never built (`run.max_concurrency` is the third; M9 stage 3 builds it);
   - real S3 and ADLS e2e;
   - the 5-minute first-run check on all three OSes;
   - a recorded test of the report-poll source;
@@ -581,4 +614,4 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 1. Rotate the leaked Slack webhook (D1).
 2. Create the new `due` GitHub repo (empty for now).
 3. ~~Design review~~ ✅ approved 2026-11-27, spec v1 frozen.
-4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅ · ~~M3 (sources, pagination, decoders, `due preview`)~~ ✅. ~~local NDJSON sink + `due run`~~ ✅. **Release 0.1 is feature-complete** (local `file://` lake). ~~M4 (cloud storage via fsspec, Parquet/CSV/Avro, delete detection, resume, `matrix_from`, retention, backfill, retry, crash suite)~~ ✅. **Release 0.3 is published as `due-extractor` 0.3.1** (it includes 0.1; `v0.3.0` was tagged but never published). ~~M5 (integrity checks and PII)~~ ✅ · ~~M6 (alerting and observability)~~ ✅. **Release 0.5 is published** (`due-extractor` 0.5.0). ~~M7 (developer UX)~~ ✅. **Release 0.7 is published** (`due-extractor` 0.7.0). ~~M8 (local UI)~~ ✅. **Release 0.9 is published** (`due-extractor` 0.9.0). **1.0 hardening in progress:** ~~contract, e2e and perf test tiers, security scan~~ ✅ (with the memory fixes they forced). Next: the remaining Phase 4 items, then the docs site, Docker image and spec freeze.
+4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅ · ~~M3 (sources, pagination, decoders, `due preview`)~~ ✅. ~~local NDJSON sink + `due run`~~ ✅. **Release 0.1 is feature-complete** (local `file://` lake). ~~M4 (cloud storage via fsspec, Parquet/CSV/Avro, delete detection, resume, `matrix_from`, retention, backfill, retry, crash suite)~~ ✅. **Release 0.3 is published as `due-extractor` 0.3.1** (it includes 0.1; `v0.3.0` was tagged but never published). ~~M5 (integrity checks and PII)~~ ✅ · ~~M6 (alerting and observability)~~ ✅. **Release 0.5 is published** (`due-extractor` 0.5.0). ~~M7 (developer UX)~~ ✅. **Release 0.7 is published** (`due-extractor` 0.7.0). ~~M8 (local UI)~~ ✅. **Release 0.9 is published** (`due-extractor` 0.9.0). **1.0 in progress:** ~~contract, e2e and perf test tiers, security scan~~ ✅ (with the memory fixes they forced). ~~Airflow resource experiment~~ ✅ → Change 9 / ADR-012. **Next: M9 (resource-aware execution)**, then the remaining Phase 4 items, the docs site, Docker image and spec freeze.

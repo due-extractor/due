@@ -183,6 +183,8 @@ internal:
     state_windows_kept: 200          # recent windows remembered per partition (older ones live in pointers)
     history_runs_kept: 30            # recent committed counts kept in state (volume_collapse baseline)
     convert_batch_rows: 2000         # rows converted to Arrow at a time when writing parquet (memory bound; measured)
+  resources:                           # resource-aware execution (ADR-012)
+    sample_interval: 1s                # how often a running unit's resident memory is sampled
   devx:                                # due init / discover / doctor / test / query / schedule (M7)
     field_depth: 3                     # nested levels listed by `due discover`
     name_max: 63                       # spec names: ^[a-z][a-z0-9_]{0,62}$

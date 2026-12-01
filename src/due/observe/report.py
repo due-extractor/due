@@ -10,6 +10,7 @@ from typing import Any
 
 from due import __version__
 from due._brand import BYLINE, PRODUCT, TAGLINE
+from due.units import format_seconds
 
 _STATUS_CLASS = {
     "committed": "ok",
@@ -42,6 +43,21 @@ def _cell(value: Any, cls: str = "") -> str:
     return f"<td{attr}>{escape('' if value is None else str(value))}</td>"
 
 
+def _mb(value: Any) -> str:
+    return f"{value:,.0f} MB" if isinstance(value, int | float) else "-"
+
+
+def _secs(value: Any) -> str:
+    return format_seconds(float(value)) if isinstance(value, int | float) else "-"
+
+
+def _requests(cost: dict[str, Any]) -> str:
+    if "requests" not in cost:
+        return "-"
+    throttled = int(cost.get("throttled", 0))
+    return f"{cost['requests']:,}" + (f" ({throttled:,})" if throttled else "")
+
+
 def render(summary: dict[str, Any], project: str) -> str:
     units: list[dict[str, Any]] = summary.get("units", [])
     events: list[dict[str, Any]] = summary.get("events", [])
@@ -56,6 +72,7 @@ def render(summary: dict[str, Any], project: str) -> str:
         (f"{written:,}", "records written", ""),
         (f"{fetched:,}", "records fetched", ""),
         (str(failed), "failed units", "bad" if failed else ""),
+        (_mb((summary.get("cost") or {}).get("peak_mb")), "peak memory", ""),
         (str(sum(1 for e in events if e.get("severity") in ("error", "warning"))), "warnings & errors", ""),
     ]
     tile_html = "".join(
@@ -76,6 +93,10 @@ def render(summary: dict[str, Any], project: str) -> str:
                 _cell(c.get(k, ""), "num")
                 for k in ("fetched", "written", "inserted", "updated", "skipped_overlap", "rejected", "pages")
             )
+            + _cell(_mb((u.get("cost") or {}).get("peak_mb")), "num")
+            + _cell((u.get("cost") or {}).get("cpu_s", ""), "num")
+            + _cell(_secs((u.get("cost") or {}).get("wall_s")), "num")
+            + _cell(_requests(u.get("cost") or {}), "num")
             + _cell(checks)
             + _cell(u.get("error") or "", "bad" if u.get("error") else "")
             + "</tr>"
@@ -106,6 +127,10 @@ def render(summary: dict[str, Any], project: str) -> str:
         "skipped",
         "rejected",
         "pages",
+        "peak memory",
+        "CPU s",
+        "time",
+        "requests (429)",
         "integrity",
         "error",
     ]

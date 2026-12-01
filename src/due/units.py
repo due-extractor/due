@@ -69,6 +69,16 @@ def parse_size(value: Any) -> int:
     raise ValueError(f"invalid size {value!r}; use e.g. '512KB', '128MB', '1GB'")
 
 
+def format_seconds(seconds: float) -> str:
+    """95.2 -> '1m 35s'; 3725 -> '1h 2m'; 4.0 -> '4s' (for people, not for specs)."""
+    td = timedelta(seconds=round(seconds))
+    hours, rest = divmod(td, timedelta(hours=1))
+    minutes, rest = divmod(rest, timedelta(minutes=1))
+    if hours:
+        return f"{hours}h {minutes}m"
+    return f"{minutes}m {rest.seconds}s" if minutes else f"{rest.seconds}s"
+
+
 def format_duration(td: timedelta) -> str:
     """Compact rendering used by `due config show`."""
     total = td.total_seconds()

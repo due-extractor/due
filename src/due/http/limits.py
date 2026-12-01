@@ -19,6 +19,7 @@ class LimitTracker:
     limits: Limits
     clock: Clock = field(default_factory=Clock)
     requests: int = 0
+    throttled: int = 0  # HTTP 429 answers (a cost signal, not a limit; ADR-012)
     pages: int = 0
     records: int = 0
     _started: float | None = None
@@ -43,6 +44,9 @@ class LimitTracker:
         if self.limits.max_requests is not None and self.requests >= self.limits.max_requests:
             raise LimitExceeded("max_requests", self.limits.max_requests)
         self.requests += 1
+
+    def count_throttled(self) -> None:
+        self.throttled += 1
 
     def count_page(self) -> None:
         if self.limits.max_pages is not None and self.pages >= self.limits.max_pages:
