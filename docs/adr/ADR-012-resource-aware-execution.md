@@ -86,12 +86,12 @@ All are measured or derived at run time where possible.
   - The guard checks at page boundaries, so the hard ratio is 0.95, not 1.0. That leaves room for one page between checks, and in a container DUE stops before the kernel's OOM killer would.
   - **Measured with 1M records:**
 
-    | Budget | Format | Windows | ARM Linux |
-    |---|---|---|---|
-    | 256 MB | NDJSON | 106 MB | 98 MB |
-    | 256 MB | Parquet | 156 MB | 178 MB |
-    | 256 MB | incremental | 134 MB | 136 MB |
-    | 1 GB | Parquet | 287 MB | 310 MB |
+    | Budget | Format | Windows | ARM Linux | x86 Linux (GitHub) |
+    |---|---|---|---|---|
+    | 256 MB | NDJSON | 106 MB | 98 MB | 106 MB |
+    | 256 MB | Parquet | 156 MB | 178 MB | 210 MB |
+    | 256 MB | incremental | 134 MB | 136 MB | 141 MB |
+    | 1 GB | Parquet | 287 MB | 310 MB | 329 MB |
 
     The larger budget ran faster because it buffers more.
   - Also fixed: the generated field reference rendered union types with a raw `|`. That broke 7 Markdown table rows (including `sources`). Unions now read "X or Y", and the type cell is escaped.
