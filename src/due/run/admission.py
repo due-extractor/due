@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from due.resources import Budget
-from due.units import parse_size
+from due.units import parse_duration, parse_size
 
 _MIB = 1024 * 1024  # due: allow-literal — bytes per MiB (unit conversion)
 
@@ -65,14 +65,20 @@ def expected(
     floor_mem, floor_cpu = parse_size(s["min_unit"]["memory"]), float(s["min_unit"]["cpu"])
     peaks = [float(c["peak_mb"]) * _MIB for c in costs if isinstance(c.get("peak_mb"), int | float)]
     memory = max(floor_mem, int(max(peaks) - (base_bytes or 0))) if peaks else floor_mem
-    ratios = [
-        float(c["cpu_s"]) / float(c["wall_s"])
+    # a sub-second run is mostly interpreter start-up: its cpu/wall ratio says nothing about the table
+    min_wall = parse_duration(s["min_unit"]["wall"]).total_seconds()
+    timed = [
+        c
         for c in costs
         if isinstance(c.get("cpu_s"), int | float)
         and isinstance(c.get("wall_s"), int | float)
         and c["wall_s"]
     ]
-    cpu = min(1.0, max(floor_cpu, max(ratios))) if ratios else float(s["new_unit"]["cpu"])
+    ratios = [float(c["cpu_s"]) / float(c["wall_s"]) for c in timed if float(c["wall_s"]) >= min_wall]
+    if ratios:
+        cpu = min(1.0, max(floor_cpu, max(ratios)))
+    else:  # only short runs (light) or no timings at all (unknown: be conservative)
+        cpu = floor_cpu if timed else float(s["new_unit"]["cpu"])
     return Expected(memory, cpu, True)
 
 

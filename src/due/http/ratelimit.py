@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import sqlite3
 from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
@@ -62,6 +63,18 @@ def requested_wait(headers: Any, now_wall: float) -> float | None:
     except ValueError:
         return None
     return parse_reset(headers.get("x-ratelimit-reset"), now_wall) if exhausted else None
+
+
+def default_burst(rate: float | None, burst: int | None, ratio: float) -> int | None:
+    """The burst to use: the configured one, else `ratio` of the rate (at least 1).
+
+    A burst equal to the API's own bucket leaves no margin: the API starts counting when the first
+    (slower, new-connection) request arrives, so the warm requests after it arrive early by its clock
+    and a few are rejected. Half the rate removed them at the same speed (ADR-012, stage 6).
+    """
+    if burst is not None or rate is None:
+        return burst
+    return max(1, math.ceil(rate * ratio))
 
 
 @dataclass

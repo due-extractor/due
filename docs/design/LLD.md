@@ -268,7 +268,7 @@ release: delete lock.json if owner matches
 ```
 
 ### 4.7 Rate limiter and retry
-- **Token bucket** per host, using `requests_per_second` and `burst`.
+- **Token bucket** per host, using `requests_per_second` and `burst`. An unset `burst` is `ceil(rate × internal.http.default_burst_ratio)` (0.5, at least 1): a burst equal to the API's own bucket leaves no margin for a slow first connection, and the test VM saw 2 rejections in 1,502 requests that way (0 at half).
 - **Adaptive mode:**
   - When `X-RateLimit-Remaining` drops below 5% of the limit, DUE pauses until `X-RateLimit-Reset`.
   - `Retry-After` (seconds or an HTTP date) always wins.
@@ -371,7 +371,7 @@ release: delete lock.json if owner matches
   - the expected CPU of the running jobs plus this one stays within `internal.resources.max_cpu` (1 core: the GIL).
 
   A job always starts when nothing is running. Admission is re-checked every `sample_interval`.
-- **Expected cost:** `expected()` takes the worst recorded run from the partition states' `history[].cost`: memory above the baseline, and `cpu_s / wall_s`. Tables that have never run get `internal.resources.new_unit` (64 MB, 0.5 core), so first runs are conservative and later runs use evidence.
+- **Expected cost:** `expected()` takes the worst recorded run from the partition states' `history[].cost`: memory above the baseline, and `cpu_s / wall_s` from runs of at least `min_unit.wall` (10 s; shorter runs are mostly process start-up, so the `min_unit.cpu` floor is used). Tables that have never run get `internal.resources.new_unit` (64 MB, 0.5 core), so first runs are conservative and later runs use evidence.
 - **Per-unit HTTP counters:** `HttpClient.limits` is a per-task context variable, so parallel units on one client never mix their counts.
 - **CPU attribution:** `SharedCpu` splits process CPU equally among the units active in each interval (exact between events). Each unit's cost carries `parallel`, the most units that ran alongside it. When `parallel` > 1, `peak_mb` is the process's and is shared.
 - **Results** are reported in plan order (stream order, then window order).

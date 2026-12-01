@@ -141,7 +141,7 @@ class RateLimit(Model):
     requests_per_second: float | None = Field(gt=0)
     """Token-bucket rate; null = unlimited (adaptive limits still apply)."""
     burst: int | None = Field(ge=1)
-    """Token-bucket burst size; null = same as the rate."""
+    """Token-bucket burst size; null = half the rate (at least 1), which leaves the API some margin."""
     max_concurrency: int = Field(ge=1)
     """Maximum parallel requests to this host."""
     adaptive: bool

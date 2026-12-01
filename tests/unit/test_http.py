@@ -28,7 +28,7 @@ from due.hooks import load_hook
 from due.http import ConditionalCache, FakeClock, HttpClient, LimitTracker
 from due.http.circuit import CircuitBreaker, State
 from due.http.client import build_ssl, http2_available
-from due.http.ratelimit import RateLimiter, parse_reset, parse_retry_after, requested_wait
+from due.http.ratelimit import RateLimiter, default_burst, parse_reset, parse_retry_after, requested_wait
 from due.http.request import Renderer
 from due.http.retry import RetryPolicy, classify_exception
 from due.secrets import SecretResolver
@@ -718,3 +718,18 @@ def test_client_with_proxy_and_http2_flag(tmp_path: Path) -> None:
             return (await c.fetch(stream.request)).response.status_code  # type: ignore[arg-type]
 
     assert run(go()) == 200
+
+
+def test_default_burst_leaves_the_api_a_margin() -> None:
+    assert default_burst(20, None, 0.5) == 10  # unset: half the rate, so the API's bucket never runs dry
+    assert default_burst(20, 20, 0.5) == 20  # set: kept as given
+    assert default_burst(0.5, None, 0.5) == 1  # slow APIs: at least one request
+    assert default_burst(None, None, 0.5) is None  # unlimited stays unlimited
+
+
+def test_client_uses_half_the_rate_as_burst_unless_set(tmp_path: Path) -> None:
+    unset, _ = make_source(tmp_path, "rate_limit: { requests_per_second: 20 }\n")
+    given, _ = make_source(tmp_path, "rate_limit: { requests_per_second: 20, burst: 20 }\n")
+    ok = lambda r: httpx.Response(200)  # noqa: E731
+    assert client(unset, ok).rate.capacity == 10.0
+    assert client(given, ok).rate.capacity == 20.0

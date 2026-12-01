@@ -149,7 +149,7 @@
 | `source.auth[hook].hook` | **\*** when auth.type: hook | string |  | module.path:function | `module.path:function` receiving (request, ctx) and returning the request. |
 | `source.rate_limit` | optional | block | (block) |  | Request rate and concurrency limits. |
 | `source.rate_limit.requests_per_second` | optional | number | null (off) | > 0 | Token-bucket rate; null = unlimited (adaptive limits still apply). |
-| `source.rate_limit.burst` | optional | integer | null (off) | >= 1 | Token-bucket burst size; null = same as the rate. |
+| `source.rate_limit.burst` | optional | integer | null (off) | >= 1 | Token-bucket burst size; null = half the rate (at least 1), which leaves the API some margin. |
 | `source.rate_limit.max_concurrency` | optional | integer | 4 | >= 1 | Maximum parallel requests to this host. |
 | `source.rate_limit.adaptive` | optional | boolean | true |  | Obey Retry-After, X-RateLimit-* headers and a body backoff field. |
 | `source.rate_limit.backoff_field` | optional | string | null (off) |  | JMESPath to a 'wait N seconds' field in the response body (e.g. Stack Exchange `backoff`). |

@@ -61,7 +61,7 @@ source:
   auth: { type: none }
   rate_limit:
     requests_per_second: null
-    burst: null
+    burst: null                        # null = half the rate (internal.http.default_burst_ratio)
     max_concurrency: 4
     adaptive: true
     backoff_field: null
@@ -164,6 +164,7 @@ internal:
   http:
     user_agent: "due/{version}"
     ratelimit_remaining_fraction: 0.05   # pause when X-RateLimit-Remaining falls below 5% of the limit
+    default_burst_ratio: 0.5             # burst when rate_limit.burst is unset: this share of the rate (leaves the API margin)
     retry_after_max: 15m                 # never sleep longer than this for one Retry-After / reset
     shared_rate_lock_timeout: 5s         # wait this long for the machine-wide rate slots (rate_limit.scope: machine)
     shared_rate_retry_pause: 20ms        # pause (plus random jitter) between tries when the slots file is briefly locked
@@ -195,7 +196,7 @@ internal:
     json_parse_factor: 5               # memory to parse a JSON body ~ 5 x its size (measured: 60 MB -> ~280 MB)
     max_cpu: 1.0                       # one process keeps ~1 core busy at most (GIL): CPU-bound jobs beyond it only queue
     new_unit: { memory: 64MB, cpu: 0.5, parquet_row_groups: 4 }   # assumed cost of a never-run table; Parquet adds 4 row groups (measured)
-    min_unit: { memory: 8MB, cpu: 0.05 }   # floors for estimates taken from recorded history
+    min_unit: { memory: 8MB, cpu: 0.05, wall: 10s }   # floors for estimates from history; CPU shares of runs shorter than `wall` are noise
     pool_slots: 100                    # an orchestrator pool standing for one machine (due plan --json, Airflow export)
     headroom: 1.25                     # plan a table's slots for its measured peak x this
     capacity_reserve: 1GB              # memory left for the orchestrator and other services when sizing a machine

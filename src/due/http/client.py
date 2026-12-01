@@ -37,7 +37,7 @@ from due.http.auth import Authenticator, build_authenticator
 from due.http.circuit import CircuitBreaker
 from due.http.clock import Clock
 from due.http.limits import LimitTracker
-from due.http.ratelimit import RateLimiter, parse_retry_after, requested_wait
+from due.http.ratelimit import RateLimiter, default_burst, parse_retry_after, requested_wait
 from due.http.request import Renderer, RequestParts
 from due.http.retry import RetryPolicy, classify_exception
 from due.http.shared_rate import open_shared
@@ -144,7 +144,8 @@ class HttpClient:
         self.circuit = CircuitBreaker(cb.failures, cb.cooldown.total_seconds(),
                                       int(internal["circuit_half_open_trials"]), self.clock)  # fmt: skip
         rl = source.rate_limit
-        self.rate = RateLimiter(rl.requests_per_second, rl.burst, rl.adaptive,
+        burst = default_burst(rl.requests_per_second, rl.burst, float(internal["default_burst_ratio"]))
+        self.rate = RateLimiter(rl.requests_per_second, burst, rl.adaptive,
                                 float(internal["ratelimit_remaining_fraction"]), self._retry_after_max,
                                 rl.backoff_field, self.clock)  # fmt: skip
         if rl.scope == "machine":  # one limit per API host for every DUE process here (ADR-012 §4)

@@ -224,3 +224,21 @@ def test_first_run_parquet_estimate_includes_its_row_groups() -> None:
         row_group_bytes=16 * MIB,
     )
     assert with_history.memory_bytes == 90 * MIB  # measured history wins over any estimate
+
+
+def test_short_runs_do_not_inflate_the_cpu_estimate() -> None:
+    """A 0.08 s run measured 0.07 CPU s (interpreter start-up): that is not 88% of a core."""
+    tiny = expected([{"history": [{"cost": {"peak_mb": 90, "cpu_s": 0.07, "wall_s": 0.08}}]}], 60 * MIB)
+    assert tiny.known and tiny.cpu == 0.05  # short runs count as light
+    mixed = expected(
+        [
+            {
+                "history": [
+                    {"cost": {"peak_mb": 90, "cpu_s": 0.07, "wall_s": 0.08}},
+                    {"cost": {"peak_mb": 90, "cpu_s": 6.0, "wall_s": 20.0}},
+                ]
+            }
+        ],
+        60 * MIB,
+    )
+    assert mixed.cpu == pytest.approx(0.3)  # only the run long enough to judge counts

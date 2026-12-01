@@ -110,3 +110,8 @@ All are measured or derived at run time where possible.
   - Each task's memory budget is set to the memory its slots stand for, so if a table grows past its reservation, DUE stops it cleanly rather than crowding its neighbours.
   - Verified on real Airflow 3.4.
   - Also fixed: the generated field reference rendered union types with a raw `|`. That broke 7 Markdown table rows (including `sources`). Unions now read "X or Y", and the type cell is escaped.
+- **Stage 6, 2026-12-01: validated on Airflow.** See [the validation experiment](../experiments/2026-12-01-m9-airflow-validation.md). Every gate item is met: all tables committed within budget; measured slots took 309 s against 350 s for a fixed pool; the shared limit gave 0 rejections. Two decisions came out of it:
+  - **Default burst = half the rate.** A client whose burst equals the API's bucket has no margin: the API's clock starts at the first, slower request, so later requests arrive early by its count. That gave exactly 2 rejections in 1,502 requests in every run. Half the rate (`internal.http.default_burst_ratio`) gave 0, at the same speed. An explicit `burst` is kept as given.
+  - **CPU shares need a minimum run length.** Over a 0.1 s run, process start-up looks like a full core. Shares from runs shorter than `min_unit.wall` (10 s) are ignored, and the `min_unit.cpu` floor is used instead.
+  - Accepted limitation: a CPU share measured while tasks compete includes that contention, so slots err slightly high, which is the safe side.
+  - Slots follow measurements one DAG run later, because Airflow fixes `pool_slots` when it creates a run. The first two runs of a new DAG may therefore both use the first-run estimate.
