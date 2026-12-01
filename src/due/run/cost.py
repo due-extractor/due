@@ -20,40 +20,39 @@ MIB = 1024 * 1024  # due: allow-literal — bytes per MiB (unit conversion, not 
 SECONDS_DIGITS = 2  # due: allow-literal — reporting precision of cpu_s / wall_s, not behaviour
 
 
-def _windows_memory() -> tuple[int | None, int | None]:
-    import ctypes
-    from ctypes import wintypes
+if sys.platform == "win32":  # one definition per platform, so mypy checks each against its own stubs
 
-    class Counters(ctypes.Structure):
-        _fields_ = [
-            ("cb", wintypes.DWORD),
-            ("PageFaultCount", wintypes.DWORD),
-            ("PeakWorkingSetSize", ctypes.c_size_t),
-            ("WorkingSetSize", ctypes.c_size_t),
-            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
-            ("QuotaPagedPoolUsage", ctypes.c_size_t),
-            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
-            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
-            ("PagefileUsage", ctypes.c_size_t),
-            ("PeakPagefileUsage", ctypes.c_size_t),
-        ]
+    def _os_memory() -> tuple[int | None, int | None]:
+        import ctypes
+        from ctypes import wintypes
 
-    counters = Counters()
-    counters.cb = ctypes.sizeof(Counters)
-    kernel32 = ctypes.WinDLL("kernel32")
-    psapi = ctypes.WinDLL("psapi")
-    kernel32.GetCurrentProcess.restype = wintypes.HANDLE  # a pseudo-handle: keep every bit
-    psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD]
-    if not psapi.GetProcessMemoryInfo(kernel32.GetCurrentProcess(), ctypes.byref(counters), counters.cb):
-        return None, None
-    return int(counters.WorkingSetSize), int(counters.PeakWorkingSetSize)
+        class Counters(ctypes.Structure):
+            _fields_ = [
+                ("cb", wintypes.DWORD),
+                ("PageFaultCount", wintypes.DWORD),
+                ("PeakWorkingSetSize", ctypes.c_size_t),
+                ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t),
+                ("PeakPagefileUsage", ctypes.c_size_t),
+            ]
 
+        counters = Counters()
+        counters.cb = ctypes.sizeof(Counters)
+        kernel32 = ctypes.WinDLL("kernel32")
+        psapi = ctypes.WinDLL("psapi")
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE  # a pseudo-handle: keep every bit
+        psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD]
+        if not psapi.GetProcessMemoryInfo(kernel32.GetCurrentProcess(), ctypes.byref(counters), counters.cb):
+            return None, None
+        return int(counters.WorkingSetSize), int(counters.PeakWorkingSetSize)
 
-def memory() -> tuple[int | None, int | None]:
-    """(current resident bytes, peak resident bytes) of this process; None where the OS can't say."""
-    try:
-        if sys.platform == "win32":
-            return _windows_memory()
+else:
+
+    def _os_memory() -> tuple[int | None, int | None]:
         import resource
 
         peak_raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
@@ -63,6 +62,12 @@ def memory() -> tuple[int | None, int | None]:
             with Path("/proc/self/statm").open(encoding="ascii") as fh:
                 current = int(fh.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
         return current, peak
+
+
+def memory() -> tuple[int | None, int | None]:
+    """(current resident bytes, peak resident bytes) of this process; None where the OS can't say."""
+    try:
+        return _os_memory()
     except (OSError, ValueError, ImportError, AttributeError):
         return None, None
 
