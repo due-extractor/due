@@ -748,7 +748,7 @@ class RunLimits(Model):
 
 class Run(Model):
     max_concurrency: int = Field(ge=1)
-    """Streams and partitions extracted in parallel."""
+    """Most streams and partitions run in parallel; fewer when memory or CPU would not fit (ADR-012)."""
     lock: Lock
     """Overlap protection between runs."""
     limits: RunLimits

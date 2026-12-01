@@ -94,4 +94,11 @@ All are measured or derived at run time where possible.
     | 1 GB | Parquet | 287 MB | 310 MB | 329 MB |
 
     The larger budget ran faster because it buffers more.
+- **Stage 3, 2026-12-01: concurrency inside a run.**
+  - `run.max_concurrency` had been declared but never built: units ran one at a time. Now streams and partitions run as parallel jobs. Each job is one partition's windows in order, admitted by `due.run.admission` against `max_concurrency`, the soft memory budget and about one core of CPU, using expected costs from recorded history.
+  - Per-unit HTTP counters became per-task, and CPU is split fairly between overlapping units (`SharedCpu`, with `parallel` recorded in each unit's cost).
+  - First runs are deliberately conservative: 64 MB and 0.5 core per table, and a Parquet table adds 4 × its row group, which is what it buffers.
+    - Tests show 2 of 3 tables together on a first run, and all 3 once their history shows they mostly wait on the API.
+    - With 4 Parquet tables at 256 MB, a flat 64 MB estimate let two run together and peaked at 211 MB on ARM (82%). Sizing by row group runs them one at a time at 178 MB, and two at a time at 1 GB.
+  - One process can't use more than one core, so CPU-bound tables gain nothing from running together, and the policy holds them back. Spreading across cores is the orchestrator's job (stage 5).
   - Also fixed: the generated field reference rendered union types with a raw `|`. That broke 7 Markdown table rows (including `sources`). Unions now read "X or Y", and the type cell is escaped.

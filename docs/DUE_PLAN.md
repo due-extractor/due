@@ -370,7 +370,13 @@ All APIs below responded on 2026-11-27.
      - `due run` prints the budget and the peak.
      - The perf tier asserts peak memory is within the budget given. 1M records: Windows 106 / 156 / 134 MB at 256 MB and 287 MB at 1 GB; ARM Linux 98 / 178 / 136 MB and 310 MB; **x86 Linux (GitHub, Live run #4) 106 / 210 / 141 MB and 329 MB**, all within budget. The x86 Parquet case had failed the old fixed 200 MB check.
      - The 4-table cases move to stage 3, because units still run one at a time.
-  3. **Concurrency inside one `due run`, resource-aware.** Found 2026-12-01: units currently run **one at a time**, because `run.max_concurrency` is declared but was never built. This stage builds it, admitting units within the memory budget and the CPU available.
+  3. ✅ **Concurrency inside one `due run`, resource-aware** (2026-12-01):
+     - `run.max_concurrency` had been declared but never built: units ran one at a time.
+     - Streams and partitions now run as parallel jobs (one partition's windows in order). Children wait for their parents.
+     - Jobs are admitted by `due.run.admission`: `max_concurrency`, the soft memory budget and about 1 core of CPU, using expected costs from history. First runs are conservative: 64 MB and 0.5 core per table, and Parquet adds 4 row groups.
+     - Per-unit HTTP counters are per task, CPU is split fairly (`SharedCpu`, recorded as `parallel`), and results come back in plan order.
+     - Tests: 3 slow-API tables run 2 at a time on a first run and all 3 once history shows they're I/O-bound; partitions run in parallel; a crash releases every lock.
+     - Perf, 4 Parquet tables sharing 1M records: at 256 MB they run one at a time (Windows 157 MB, ARM 178 MB); at 1 GB two at a time (245 / 255 MB).
   4. **Machine-wide shared rate budget** per API host (`rate_limit.scope: machine`).
   5. **Orchestrators:** `due plan --json --capacity auto` gives slots per table; `due schedule export --to airflow` gives one task per table, dependencies, pool slots and pool size.
   6. **Validation:** repeat the Airflow experiments A, B and D on the test VM, and measure on x86 Linux. Gate: every table commits; peak memory ≤ budget in every perf case; 0 throttled requests when parallel tasks share an API on one machine; weighted scheduling at least as fast as a fixed pool.

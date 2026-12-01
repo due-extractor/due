@@ -13,6 +13,7 @@ import logging
 import random
 import ssl
 from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -102,6 +103,11 @@ def build_ssl(network: m.Network, resolver: SecretResolver, root: Path | None) -
     return ctx
 
 
+_UNIT_LIMITS: ContextVar[LimitTracker | None] = ContextVar("due_unit_limits", default=None)
+"""The running unit's limits/counters. Per asyncio task, so units running in parallel on one shared
+client (same source: one rate limiter and circuit) never see each other's counts (ADR-012 §3)."""
+
+
 class HttpClient:
     """Resilient async HTTP client for one source."""
 
@@ -124,7 +130,7 @@ class HttpClient:
         self.resolver = resolver
         self.clock = clock or Clock()
         self.renderer = Renderer(engine or TemplateEngine(), resolver)
-        self.limits = limits or LimitTracker(source.limits, self.clock)
+        self._limits = limits or LimitTracker(source.limits, self.clock)
         self.conditional = conditional or ConditionalCache()
         self.on_event = on_event or (lambda name, data: None)
         internal = builtin_defaults()["internal"]["http"]
@@ -165,6 +171,15 @@ class HttpClient:
         )
 
     # ------------------------------------------------------------ lifecycle
+
+    @property
+    def limits(self) -> LimitTracker:
+        """This task's unit limits if one was set (`client.limits = ...`), else the client's own."""
+        return _UNIT_LIMITS.get() or self._limits
+
+    @limits.setter
+    def limits(self, value: LimitTracker) -> None:
+        _UNIT_LIMITS.set(value)  # visible to this task and the tasks it starts (child fan-out)
 
     async def __aenter__(self) -> HttpClient:
         return self

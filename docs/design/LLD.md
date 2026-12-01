@@ -342,6 +342,22 @@ release: delete lock.json if owner matches
 
 **Run summary `<root>/_due/runs/<run_id>.json`:** the RunPlan, per-unit results (manifest refs and errors), events, exit code and the DUE version.
 
+**Concurrency inside a run (M9 stage 3, ADR-012 §3):**
+- **Jobs:** `run_project` opens one `HttpClient` per source, so a source's rate limiter and circuit are shared by its streams. `_RunContext.run_streams` schedules **jobs**: one partition's windows of one stream, run in order by their own `UnitRunner`.
+- **Preparing a stream:** once the streams it reads from (parent, matrix_from) are done, the stream is prepared: lock, recover, plan, adopt resumable attempts, read parents. Preparing doesn't count against concurrency, since it may wait on another process's lock. The stream's lock is held until its last job ends.
+- **Admission:** `due.run.admission.Admission.why_not` admits a job when all of these hold:
+  - fewer than `run.max_concurrency` jobs are running;
+  - memory is below the soft ratio;
+  - the projected memory fits: current RSS, or the baseline plus the running jobs' expected memory if larger, plus this job's expected memory, stays under the soft budget;
+  - the expected CPU of the running jobs plus this one stays within `internal.resources.max_cpu` (1 core: the GIL).
+
+  A job always starts when nothing is running. Admission is re-checked every `sample_interval`.
+- **Expected cost:** `expected()` takes the worst recorded run from the partition states' `history[].cost`: memory above the baseline, and `cpu_s / wall_s`. Tables that have never run get `internal.resources.new_unit` (64 MB, 0.5 core), so first runs are conservative and later runs use evidence.
+- **Per-unit HTTP counters:** `HttpClient.limits` is a per-task context variable, so parallel units on one client never mix their counts.
+- **CPU attribution:** `SharedCpu` splits process CPU equally among the units active in each interval (exact between events). Each unit's cost carries `parallel`, the most units that ran alongside it. When `parallel` > 1, `peak_mb` is the process's and is shared.
+- **Results** are reported in plan order (stream order, then window order).
+- **On an unexpected error** (such as a crash-test fault), the scheduler cancels the other jobs, releases every lock and re-raises.
+
 **Memory budget (M9 stage 2, ADR-012 §2):**
 - **Resolving it:** `due.resources.resolve(engine)` runs once per run, using `engine.memory`, or `container_limit()` (cgroup v2 `memory.max`, v1 `memory.limit_in_bytes`, ignoring the no-limit sentinel and values ≥ RAM), or `internal.resources.default_memory`.
 - **Derived limits:** dedup keys, key-index rows, Parquet row group and conversion batch rows scale linearly from `internal.resources.reference` (measured at `reference_memory`, 256 MB), within `bounds`. Engine settings set to a number override them.

@@ -190,6 +190,9 @@ internal:
     soft_ratio: 0.85                   # above this share of the budget: spill early, start nothing new
     hard_ratio: 0.95                   # at this share: the unit fails cleanly, before the OS would kill it
     json_parse_factor: 5               # memory to parse a JSON body ~ 5 x its size (measured: 60 MB -> ~280 MB)
+    max_cpu: 1.0                       # one process keeps ~1 core busy at most (GIL): CPU-bound jobs beyond it only queue
+    new_unit: { memory: 64MB, cpu: 0.5, parquet_row_groups: 4 }   # assumed cost of a never-run table; Parquet adds 4 row groups (measured)
+    min_unit: { memory: 8MB, cpu: 0.05 }   # floors for estimates taken from recorded history
     reference_memory: 256MB            # the 'reference' limits below were measured to fit this budget
     reference: { dedup_keys: 200000, keyindex_rows: 200000, row_group_bytes: 16MB, convert_batch_rows: 2000 }
     bounds:                            # other budgets scale the reference linearly, within these bounds

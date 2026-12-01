@@ -8,13 +8,14 @@ to trash → publish → pointer → committed manifest → key index → state 
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
 import shutil
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import aclosing
+from contextlib import AsyncExitStack, aclosing
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -38,7 +39,8 @@ from due.lake.store import Store, open_store
 from due.lake.ulid import new_ulid
 from due.lake.writer import PartInfo, PartWriter, check_destination
 from due.resources import ACTIVE, Budget, Guard, resolve
-from due.run.cost import CostMeter, memory
+from due.run.admission import Admission, Expected, expected
+from due.run.cost import CostMeter, SharedCpu, memory
 from due.run.planner import UnitPlan, plan_stream
 from due.run.records import (
     MISSING,
@@ -359,9 +361,11 @@ class UnitRunner:
         clock: Clock,
         progress: Progress | None = None,
         budget: Budget | None = None,
+        share: SharedCpu | None = None,
     ) -> None:
         self.progress = progress
         self.budget = budget or resolve(project.project.engine)
+        self.share = share
         self.guard: Guard | None = None
         self.store, self.layout, self.stream, self.client = store, layout, stream, client
         self.project, self.run_id, self.lock, self.clock = project, run_id, lock, clock
@@ -403,7 +407,7 @@ class UnitRunner:
         self.pii = replace(self.pii_template, flagged=flagged, events=[], hashed=False)  # per unit
         local = Path(tempfile.mkdtemp(prefix=f"due-{attempt}-"))
         self.last_cost = {}
-        self._meter = CostMeter(_sample_interval()).start()
+        self._meter = CostMeter(_sample_interval(), self.share).start()
         self.guard = Guard(self.budget, f"{unit.source}.{unit.stream}", memory)
         self.guard.on_pressure.append(self._spill_early)
         token = ACTIVE.set(self.guard)
@@ -1056,25 +1060,42 @@ async def run_project(
     ctx = _RunContext(
         project, lakes, result, run_id, now, engine, salt, clock, dry_run, windows, retry, progress, budget
     )
+    base = memory()[0]
+    ctx.share = SharedCpu()
+    ctx.admission = Admission(budget, project.project.run.max_concurrency, memory, base_bytes=base)
+    ctx.base_bytes = base
     result.budget = budget.as_dict()
     if progress is not None:
         progress({"event": "run.started", "run_id": run_id, "dry_run": dry_run})
-    for src_name, names in chosen.items():
-        src: EffectiveSource = project.sources[src_name]
-        streams = {n: s.spec for n, s in src.streams.items()}
-        for name in names:  # validate destinations up front: fail before any request
-            check_destination(streams[name].destination)
-        async with HttpClient(
-            src.spec,
-            resolver=resolver,
-            engine=engine,
-            vars=project.project.vars,
-            project_root=project.root,
-            transport=transport,
-            clock=clock,
-        ) as client:
+    items: list[_StreamItem] = []
+    async with (
+        AsyncExitStack() as clients
+    ):  # one client per source: its rate limiter is shared by its streams
+        for src_name, names in chosen.items():
+            src: EffectiveSource = project.sources[src_name]
+            streams = {n: s.spec for n, s in src.streams.items()}
+            for name in names:  # validate destinations up front: fail before any request
+                check_destination(streams[name].destination)
+            client = await clients.enter_async_context(
+                HttpClient(
+                    src.spec,
+                    resolver=resolver,
+                    engine=engine,
+                    vars=project.project.vars,
+                    project_root=project.root,
+                    transport=transport,
+                    clock=clock,
+                )
+            )
             for name in _order(names, streams):
-                await ctx.run_stream(client, src_name, name, streams[name])
+                s = streams[name]
+                feeders = (
+                    s.parent.stream if s.parent else None,
+                    s.matrix_from.stream if s.matrix_from else None,
+                )
+                needs = {f"{src_name}.{d}" for d in feeders if d and d in names}
+                items.append(_StreamItem(src_name, name, s, client, needs))
+        await ctx.run_streams(items)
     if not dry_run:
         summary: dict[str, Any] = {
             "format": 1,
@@ -1100,6 +1121,44 @@ async def run_project(
 
 
 @dataclass
+class _StreamItem:
+    source: str
+    stream: str
+    spec: m.Stream
+    client: HttpClient
+    needs: set[str]
+    """Streams (source.stream) this one reads from: they finish first (parent, matrix_from)."""
+
+    @property
+    def key(self) -> str:
+        return f"{self.source}.{self.stream}"
+
+
+@dataclass
+class _Job:
+    """One partition's windows of one stream, run in order by one UnitRunner."""
+
+    item: _StreamItem
+    stream_index: int
+    store: Store
+    layout: StreamLayout
+    lock: LeaseLock
+    parents: Any
+    units: list[tuple[int, UnitPlan]]
+    expected: Expected
+
+    @property
+    def key(self) -> str:
+        return self.item.key
+
+
+@dataclass
+class _Prepared:
+    lock: LeaseLock
+    jobs: list[_Job]
+
+
+@dataclass
 class _RunContext:
     project: LoadedProject
     lakes: Lakes
@@ -1114,6 +1173,11 @@ class _RunContext:
     retry: RetryPlan | None
     progress: Progress | None = None
     budget: Budget | None = None
+    share: SharedCpu | None = None
+    admission: Admission | None = None
+    base_bytes: int | None = None
+    order: dict[int, tuple[int, int]] = field(default_factory=dict)
+    """id(UnitResult) -> (stream index, unit index): results are reported in plan order."""
 
     def _tell(self, event: str, unit: UnitResult) -> None:
         if self.progress is not None:
@@ -1179,7 +1243,83 @@ class _RunContext:
             return units
         return plan(self._partition_options(src, stream), (self.windows or {}).get((src, name)))
 
-    async def run_stream(self, client: HttpClient, src: str, name: str, stream: m.Stream) -> None:
+    def _add(self, unit: UnitResult, stream_index: int, unit_index: int = -1) -> UnitResult:
+        self.result.units.append(unit)
+        self.order[id(unit)] = (stream_index, unit_index)
+        return unit
+
+    async def run_streams(self, items: list[_StreamItem]) -> None:
+        """Run every stream's jobs in parallel where the admission policy allows (ADR-012 §3).
+
+        A stream is prepared (lock, recovery, plan) once the streams it reads from are done; its jobs —
+        one per partition, windows in order — then wait for admission. A stream's lock is released when
+        its last job ends. An unexpected error cancels the rest, releases every lock and is re-raised.
+        """
+        index = {it.key: i for i, it in enumerate(items)}
+        done: set[str] = set()
+        started: set[str] = set()
+        preparing: dict[asyncio.Task[Any], _StreamItem] = {}  # -> _Prepared | None
+        running: dict[asyncio.Task[Any], _Job] = {}
+        ready: list[_Job] = []
+        left: dict[str, int] = {}
+        prepared: dict[str, _Prepared] = {}
+        interval = _sample_interval()
+
+        def start_prepares() -> None:
+            for it in items:
+                if it.key not in started and it.needs <= done:
+                    started.add(it.key)
+                    preparing[asyncio.create_task(self._prepare(it, index[it.key]))] = it
+
+        def finish(key: str) -> None:
+            if key in prepared:
+                prepared.pop(key).lock.release()
+            done.add(key)
+
+        try:
+            start_prepares()
+            while preparing or ready or running:
+                assert self.admission is not None
+                for job in list(ready):
+                    if self.admission.why_not(job.expected, [j.expected for j in running.values()]) is None:
+                        ready.remove(job)
+                        running[asyncio.create_task(self._run_job(job))] = job
+                pending = set(preparing) | set(running)
+                finished, _ = await asyncio.wait(
+                    pending, timeout=interval, return_when=asyncio.FIRST_COMPLETED
+                )
+                for task in finished:
+                    if task in preparing:
+                        it = preparing.pop(task)
+                        prep = task.result()
+                        if prep is not None:
+                            prepared[it.key] = prep
+                        if prep is None or not prep.jobs:
+                            finish(it.key)
+                        else:
+                            left[it.key] = len(prep.jobs)
+                            ready.extend(prep.jobs)
+                    else:
+                        job = running.pop(task)
+                        task.result()  # unexpected errors stop the run (expected ones are unit results)
+                        left[job.key] -= 1
+                        if not left[job.key]:
+                            finish(job.key)
+                start_prepares()
+        except BaseException:
+            tasks = [*preparing, *running]
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            for key in list(prepared):
+                prepared.pop(key).lock.release()
+            raise
+        finally:
+            fallback = (len(items), 0)
+            self.result.units.sort(key=lambda u: self.order.get(id(u), fallback))
+
+    async def _prepare(self, it: _StreamItem, stream_index: int) -> _Prepared | None:
+        src, name, stream = it.source, it.stream, it.spec
         layout = StreamLayout(src, name)
         store = self.lakes.for_stream(src, name)
         lock_cfg = self.project.project.run.lock
@@ -1188,8 +1328,8 @@ class _RunContext:
         try:
             await lock.acquire(lock_cfg.mode, lock_cfg.wait_timeout, poll)
         except LockHeld as exc:
-            self.result.units.append(UnitResult(src, name, None, "-", "skipped", error=str(exc)))
-            return
+            self._add(UnitResult(src, name, None, "-", "skipped", error=str(exc)), stream_index)
+            return None
         if lock.stale_taken:
             self.result.notices.append(
                 {"event": "lock.stale_taken", "source": src, "stream": name,
@@ -1201,8 +1341,9 @@ class _RunContext:
             try:
                 units = self._plan(store, src, name, stream, layout)
             except ConfigError as exc:
-                self.result.units.append(UnitResult(src, name, None, "-", "failed", error=exc.summary()))
-                return
+                self._add(UnitResult(src, name, None, "-", "failed", error=exc.summary()), stream_index)
+                lock.release()
+                return None
             self._adopt(store, units, resumable, stream, layout, f"{src}.{name}")
             parents = None
             if stream.parent is not None:
@@ -1210,40 +1351,66 @@ class _RunContext:
                 parents = read_records(
                     parent_store, committed_files(parent_store, StreamLayout(src, stream.parent.stream))
                 )
-            runner = UnitRunner(
-                store=store,
-                layout=layout,
-                stream=stream,
-                client=client,
-                project=self.project,
-                run_id=self.run_id,
-                pii=stream_pii(stream, self.salt, self.project.project.pii),
-                lock=lock,
-                clock=self.clock,
-                progress=self.progress,
-                budget=self.budget,
-            )
-            for unit in units:
-                if unit.up_to_date:
-                    self.result.units.append(self._unit(src, name, unit, "up_to_date"))
-                elif self.dry_run:
-                    self.result.units.append(self._unit(src, name, unit, "planned"))
-                else:
-                    self._tell("unit.started", self._unit(src, name, unit, "running"))
-                    await self._execute(runner, unit, parents, src, name)
-                    self._tell("unit.finished", self.result.units[-1])
-        finally:
+        except BaseException:
             lock.release()
+            raise
+        groups: dict[str | None, list[tuple[int, UnitPlan]]] = {}
+        for i, unit in enumerate(units):
+            if unit.up_to_date:
+                self._add(self._unit(src, name, unit, "up_to_date"), stream_index, i)
+            elif self.dry_run:
+                self._add(self._unit(src, name, unit, "planned"), stream_index, i)
+            else:  # one job per partition; its windows stay in order (state advances window by window)
+                groups.setdefault(unit.partition, []).append((i, unit))
+        jobs = [
+            _Job(it, stream_index, store, layout, lock, parents, planned,
+                 expected([u.state for _, u in planned], self.base_bytes,
+                          row_group_bytes=self._row_group(it.spec)))
+            for planned in groups.values()
+        ]  # fmt: skip
+        return _Prepared(lock, jobs)
 
-    async def _execute(self, runner: UnitRunner, unit: UnitPlan, parents: Any, src: str, name: str) -> None:
+    def _row_group(self, stream: m.Stream) -> int | None:
+        """A Parquet table's row-group budget (it buffers about this much more than NDJSON)."""
+        if stream.destination.format != "parquet" or self.budget is None:
+            return None
+        return self.budget.row_group_bytes
+
+    async def _run_job(self, job: _Job) -> None:
+        it = job.item
+        runner = UnitRunner(
+            store=job.store,
+            layout=job.layout,
+            stream=it.spec,
+            client=it.client,
+            project=self.project,
+            run_id=self.run_id,
+            pii=stream_pii(it.spec, self.salt, self.project.project.pii),
+            lock=job.lock,
+            clock=self.clock,
+            progress=self.progress,
+            budget=self.budget,
+            share=self.share,
+        )
+        for i, unit in job.units:
+            self._tell("unit.started", self._unit(it.source, it.stream, unit, "running"))
+            result = await self._execute(runner, unit, job.parents, it.source, it.stream)
+            self.order[id(result)] = (job.stream_index, i)
+            self._tell("unit.finished", result)
+
+    async def _execute(
+        self, runner: UnitRunner, unit: UnitPlan, parents: Any, src: str, name: str
+    ) -> UnitResult:
         try:
-            self.result.units.append(await runner.run(unit, parents))
+            result = await runner.run(unit, parents)
         except LimitExceeded as exc:
-            self.result.units.append(self._unit(src, name, unit, "limit", str(exc)))
-            self.result.units[-1].cost = dict(runner.last_cost)
+            result = self._unit(src, name, unit, "limit", str(exc))
+            result.cost = dict(runner.last_cost)
         except DueError as exc:
-            self.result.units.append(self._unit(src, name, unit, "failed", str(exc)))
-            self.result.units[-1].cost = dict(runner.last_cost)
+            result = self._unit(src, name, unit, "failed", str(exc))
+            result.cost = dict(runner.last_cost)
+        self.result.units.append(result)
+        return result
 
     def _adopt(
         self,

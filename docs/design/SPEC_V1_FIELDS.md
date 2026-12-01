@@ -40,7 +40,7 @@
 | `destination.metadata_prefix` | optional | string | _due_ | min length 1 | Prefix of the metadata columns added to every record. |
 | `destination.storage_options` | optional | mapping → any | {} |  | Options passed to the storage backend (e.g. AWS profile, endpoint). |
 | `run` | optional | block | (block) |  | Run-wide concurrency, locking and limits. |
-| `run.max_concurrency` | optional | integer | 8 | >= 1 | Streams and partitions extracted in parallel. |
+| `run.max_concurrency` | optional | integer | 8 | >= 1 | Most streams and partitions run in parallel; fewer when memory or CPU would not fit (ADR-012). |
 | `run.lock` | optional | block | (block) |  | Overlap protection between runs. |
 | `run.lock.mode` | optional | one of | wait | wait \| skip | When a stream is already running: wait for it, or skip this run. |
 | `run.lock.ttl` | optional | duration | 15m |  | Lease length; renewed while running, taken over when expired. |

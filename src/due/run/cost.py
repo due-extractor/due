@@ -72,20 +72,71 @@ def memory() -> tuple[int | None, int | None]:
         return None, None
 
 
+class SharedCpu:
+    """Splits the process's CPU time fairly between units that run at the same time (ADR-012 §3).
+
+    One process runs several units concurrently (asyncio), so `time.process_time()` can't be read per
+    unit. Every interval between two events (a unit joining or leaving, a snapshot) is divided equally
+    among the units active during it, which is exact for the piecewise-constant number of units.
+    It also records the most units that ran alongside each one (`parallel`).
+    """
+
+    def __init__(self, clock: Any = time.process_time) -> None:
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._last = clock()
+        self._cpu: dict[object, float] = {}
+        self._parallel: dict[object, int] = {}
+
+    def _tick(self) -> None:
+        now = self._clock()
+        if self._cpu:
+            share = (now - self._last) / len(self._cpu)
+            for key in self._cpu:
+                self._cpu[key] += share
+        self._last = now
+
+    def join(self, key: object) -> None:
+        with self._lock:
+            self._tick()
+            self._cpu[key] = 0.0
+            for other in self._cpu:
+                self._parallel[other] = max(self._parallel.get(other, 1), len(self._cpu))
+
+    def current(self, key: object) -> tuple[float, int]:
+        with self._lock:
+            self._tick()
+            return self._cpu.get(key, 0.0), self._parallel.get(key, 1)
+
+    def leave(self, key: object) -> tuple[float, int]:
+        with self._lock:
+            self._tick()
+            return self._cpu.pop(key, 0.0), self._parallel.pop(key, 1)
+
+    def active(self) -> int:
+        with self._lock:
+            return len(self._cpu)
+
+
 class CostMeter:
     """Start it before the work, read `snapshot()` (or `stop()`) after. Thread-safe and cheap."""
 
-    def __init__(self, interval_s: float) -> None:
+    def __init__(self, interval_s: float, share: SharedCpu | None = None) -> None:
+        """With `share`, CPU is this unit's fair share and `parallel` is reported (concurrent units)."""
         self.interval_s = interval_s
+        self._share = share
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._max = 0
         self._peak_before: int | None = None
         self._cpu0 = self._wall0 = 0.0
+        self._stopped = False
 
     def start(self) -> CostMeter:
         self._cpu0, self._wall0 = time.process_time(), time.monotonic()
+        if self._share is not None:
+            self._share.join(self)
         current, self._peak_before = memory()
         self._max = current or 0
         self._thread = threading.Thread(target=self._sample, name="due-cost-meter", daemon=True)
@@ -107,14 +158,20 @@ class CostMeter:
         if peak is not None and (self._peak_before is None or peak > self._peak_before or not highest):
             # the process peak rose during this window (or nothing better is known): it happened here
             highest = max(highest, peak)
-        return {
+        figures: dict[str, Any] = {
             "peak_mb": round(highest / MIB, 1) if highest else None,
             "cpu_s": round(time.process_time() - self._cpu0, SECONDS_DIGITS),
             "wall_s": round(time.monotonic() - self._wall0, SECONDS_DIGITS),
         }
+        if self._share is not None:
+            cpu, parallel = self._share.leave(self) if self._stopped else self._share.current(self)
+            figures["cpu_s"] = round(cpu, SECONDS_DIGITS)
+            figures["parallel"] = parallel  # >1: peak_mb is the process's, shared with other units
+        return figures
 
     def stop(self) -> dict[str, Any]:
         self._stop.set()
         if self._thread is not None:
             self._thread.join()
+        self._stopped = True
         return self.snapshot()

@@ -76,7 +76,8 @@ def record(i: int) -> dict[str, Any]:
 
 
 def transport(total: int) -> httpx.MockTransport:
-    def handle(request: httpx.Request) -> httpx.Response:
+    async def handle(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0)  # like a real network call, hand the event loop to other tables
         page = int(request.url.params.get("page", "1"))
         start = (page - 1) * PAGE
         rows = [record(i) for i in range(start + 1, min(start + PAGE, total) + 1)]
@@ -87,10 +88,12 @@ def transport(total: int) -> httpx.MockTransport:
     return httpx.MockTransport(handle)
 
 
-SOURCE = """\
+HEADER = """\
 spec_version: 1
 source: {name: bench, base_url: "https://bench.example.test"}
 streams:
+"""
+SOURCE = """\
   customers:
     request: {path: /customers, params: {page: 1}}
     records: customers
@@ -111,6 +114,7 @@ def main() -> None:
     compression = sys.argv[4] if len(sys.argv) > 4 else "none"
     incremental = len(sys.argv) > 5 and sys.argv[5] == "incremental"
     memory = sys.argv[6] if len(sys.argv) > 6 else "auto"  # engine.memory; limits derive from it (ADR-012)
+    tables = int(sys.argv[7]) if len(sys.argv) > 7 else 1  # tables share `total` records in one due run
     (work / "sources").mkdir(parents=True, exist_ok=True)
     (work / "due_project.yaml").write_text(
         "spec_version: 1\nname: bench\n"
@@ -120,10 +124,12 @@ def main() -> None:
         encoding="utf-8",
     )
     mode = INCREMENTAL if incremental else FULL
-    (work / "sources" / "bench.yaml").write_text(SOURCE.replace("MODE", mode), encoding="utf-8")
+    names = [f"customers_{i}" for i in range(1, tables + 1)] if tables > 1 else ["customers"]
+    streams = "".join(SOURCE.replace("MODE", mode).replace("  customers:", f"  {n}:") for n in names)
+    (work / "sources" / "bench.yaml").write_text(HEADER + streams, encoding="utf-8")
     project = load_project(work)
     started = time.perf_counter()
-    result = asyncio.run(run_project(project, transport=transport(total), now=NOW))
+    result = asyncio.run(run_project(project, transport=transport(total // tables), now=NOW))
     seconds = time.perf_counter() - started
     units = result.units
     written = sum(u.counts.get("written", 0) for u in units)
@@ -137,6 +143,7 @@ def main() -> None:
         "peak_mb": round(peak_mb(), 1),
         "budget_mb": result.budget.get("mb"),
         "due_peak_mb": max((u.cost.get("peak_mb") or 0) for u in units) if units else None,
+        "parallel": max((u.cost.get("parallel") or 1) for u in units) if units else None,
     }
     print(json.dumps(out))
 
