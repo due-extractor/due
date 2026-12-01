@@ -377,7 +377,11 @@ All APIs below responded on 2026-11-27.
      - Per-unit HTTP counters are per task, CPU is split fairly (`SharedCpu`, recorded as `parallel`), and results come back in plan order.
      - Tests: 3 slow-API tables run 2 at a time on a first run and all 3 once history shows they're I/O-bound; partitions run in parallel; a crash releases every lock.
      - Perf, 4 Parquet tables sharing 1M records: at 256 MB they run one at a time (Windows 157 MB, ARM 178 MB); at 1 GB two at a time (245 / 255 MB).
-  4. **Machine-wide shared rate budget** per API host (`rate_limit.scope: machine`).
+  4. ✅ **Machine-wide shared rate budget** per API host (2026-12-01): `rate_limit.scope: machine | process` (default `machine`).
+     - Every request reserves the next slot for its host in an SQLite file in DUE's per-user state directory (`DUE_STATE_DIR`, default `~/.cache/due`). The schedule is GCRA: a token bucket's rate and burst, across processes. Server holds (Retry-After) are shared too.
+     - If the store can't be used, DUE falls back to per-process limiting with a warning; it never fails a run.
+     - Acceptance test: three parallel `due run` processes against an API allowing 20 req/s in total. With `machine`: 48 requests, **0 rejected**. With `process`: 51 requests, 3 rejected.
+     - Coordination across machines (pods on different hosts) stays out of scope for v1, as ADR-012 says.
   5. **Orchestrators:** `due plan --json --capacity auto` gives slots per table; `due schedule export --to airflow` gives one task per table, dependencies, pool slots and pool size.
   6. **Validation:** repeat the Airflow experiments A, B and D on the test VM, and measure on x86 Linux. Gate: every table commits; peak memory ≤ budget in every perf case; 0 throttled requests when parallel tasks share an API on one machine; weighted scheduling at least as fast as a fixed pool.
 

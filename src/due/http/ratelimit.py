@@ -9,6 +9,8 @@ Adaptive signals:
 from __future__ import annotations
 
 import asyncio
+import logging
+import sqlite3
 from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
 from typing import Any
@@ -16,6 +18,9 @@ from typing import Any
 import jmespath
 
 from due.http.clock import Clock
+from due.http.shared_rate import SharedSlots
+
+log = logging.getLogger("due.http")
 
 _RESET_EPOCH_THRESHOLD = 1_000_000_000  # due: allow-literal — values above this are epoch seconds
 
@@ -74,6 +79,8 @@ class RateLimiter:
     _updated: float | None = None
     _hold_until: float = 0.0
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    shared: SharedSlots | None = None
+    """Machine-wide slots for this host (rate_limit.scope: machine); None = this process only."""
     waits: list[float] = field(default_factory=list)
 
     @property
@@ -84,6 +91,8 @@ class RateLimiter:
 
     async def acquire(self) -> None:
         async with self._lock:
+            if self.shared is not None and await self._acquire_shared():
+                return
             now = self.clock.monotonic()
             if self._hold_until > now:
                 await self._wait(self._hold_until - now)
@@ -99,6 +108,19 @@ class RateLimiter:
                 self._tokens, self._updated = 1.0, self.clock.monotonic()
             self._tokens -= 1.0
 
+    async def _acquire_shared(self) -> bool:
+        """Reserve this request's slot across every DUE process; False = fall back to local limiting."""
+        assert self.shared is not None
+        try:
+            wait = self.shared.reserve(self.clock.wall(), self.rate, max(self.capacity, 1.0))
+        except sqlite3.Error as exc:
+            log.warning("shared rate limit failed (%s); limiting per process from now on", exc)
+            self.shared = None
+            return False
+        local_hold = self._hold_until - self.clock.monotonic()
+        await self._wait(max(wait, local_hold))
+        return True
+
     async def _wait(self, seconds: float) -> None:
         seconds = min(seconds, self.max_wait)
         if seconds > 0:
@@ -109,6 +131,11 @@ class RateLimiter:
         """Make every request wait at least `seconds` from now."""
         until = self.clock.monotonic() + min(max(seconds, 0.0), self.max_wait)
         self._hold_until = max(self._hold_until, until)
+        if self.shared is not None:  # every process on this machine waits too
+            try:
+                self.shared.hold_until(self.clock.wall() + min(max(seconds, 0.0), self.max_wait))
+            except sqlite3.Error as exc:
+                log.warning("shared rate hold failed: %s", exc)
 
     def observe(self, headers: Any, body: Any = None) -> float | None:
         """Apply adaptive signals from a response; returns the hold applied (seconds) or None."""

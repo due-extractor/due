@@ -101,4 +101,8 @@ All are measured or derived at run time where possible.
     - Tests show 2 of 3 tables together on a first run, and all 3 once their history shows they mostly wait on the API.
     - With 4 Parquet tables at 256 MB, a flat 64 MB estimate let two run together and peaked at 211 MB on ARM (82%). Sizing by row group runs them one at a time at 178 MB, and two at a time at 1 GB.
   - One process can't use more than one core, so CPU-bound tables gain nothing from running together, and the policy holds them back. Spreading across cores is the orchestrator's job (stage 5).
+- **Stage 4, 2026-12-01: the shared API rate limit.**
+  - SQLite (standard library, with locking across processes) holds a GCRA schedule per API host on wall-clock time, so the limit is one schedule rather than N copies.
+  - Retry-After holds are shared, and failures fall back to per-process limiting.
+  - Three real processes against a 20 req/s API: 0 rejections shared, against 3 rejections with `scope: process`.
   - Also fixed: the generated field reference rendered union types with a raw `|`. That broke 7 Markdown table rows (including `sources`). Unions now read "X or Y", and the type cell is escaped.

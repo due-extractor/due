@@ -109,7 +109,7 @@
 
 ## Source file (`sources/<name>.yaml`)
 
-73 fields · 4 mandatory
+74 fields · 4 mandatory
 
 | Field | Req | Type | Default | Rules | Description |
 |---|---|---|---|---|---|
@@ -153,6 +153,7 @@
 | `source.rate_limit.max_concurrency` | optional | integer | 4 | >= 1 | Maximum parallel requests to this host. |
 | `source.rate_limit.adaptive` | optional | boolean | true |  | Obey Retry-After, X-RateLimit-* headers and a body backoff field. |
 | `source.rate_limit.backoff_field` | optional | string | null (off) |  | JMESPath to a 'wait N seconds' field in the response body (e.g. Stack Exchange `backoff`). |
+| `source.rate_limit.scope` | optional | one of | machine | machine \| process | `machine`: one limit per API host for every DUE process here (parallel tasks); `process`: per run. |
 | `source.retry` | optional | block | (block) |  | Retries, timeouts and circuit breaker. |
 | `source.retry.max_attempts` | optional | integer | 5 | >= 1 | Attempts per request, including the first try. |
 | `source.retry.backoff` | optional | block | (block) |  | Wait strategy between attempts. |

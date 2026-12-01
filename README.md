@@ -83,6 +83,8 @@
 - **Budget:** each `due run` has a memory budget: the container's limit when there is one, otherwise 512 MB. Change it with `engine.memory: 1GB` (or `DUE__ENGINE__MEMORY=1GB` for one Airflow task).
 - **What it controls:** DUE sizes its buffers from the budget, spills to disk under pressure, and stops cleanly, resumable, before going over. It never just gets killed.
 - **Cost per table:** every table's peak memory, CPU time and requests are recorded in each run (`due runs`, the HTML report, OpenTelemetry), so you can size workers from real numbers.
+- **Parallel tables:** tables in one run load in parallel as far as memory and CPU allow (`run.max_concurrency` is the upper limit).
+- **Shared API limits:** parallel `due run`s on one machine (for example Airflow tasks) share each API's `requests_per_second` instead of each using all of it, so they don't trigger 429s.
 
 ## Install
 ```powershell

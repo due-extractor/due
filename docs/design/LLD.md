@@ -342,6 +342,15 @@ release: delete lock.json if owner matches
 
 **Run summary `<root>/_due/runs/<run_id>.json`:** the RunPlan, per-unit results (manifest refs and errors), events, exit code and the DUE version.
 
+**Shared API rate limit (M9 stage 4, ADR-012 §4):**
+- **Setup:** with `rate_limit.scope: machine` (the default), `HttpClient` gives its `RateLimiter` a `due.http.shared_rate.SharedSlots` for its host, `scheme://netloc` of `base_url`.
+- **Each request:** `acquire()` reserves a slot in `rate-slots.sqlite`, under `DUE_STATE_DIR` or `~/.cache/due`. The table is `slots(host, tat, hold)`, written in a `BEGIN IMMEDIATE` transaction in WAL mode, with a busy timeout of `internal.http.shared_rate_lock_timeout`.
+  - It uses GCRA on wall-clock time: `start = max(now, hold, tat − (burst−1)/rate)` and `tat = max(tat, start) + 1/rate`.
+  - The caller sleeps `start − now`, combined with any local hold.
+- **Holds:** `hold()` also writes `hold = max(hold, until)`, so a server back-off seen by one process applies to all.
+- **Failures:** any SQLite error switches that limiter back to the per-process token bucket, with a warning.
+- **Scope:** coordination is per machine and per user; processes on different hosts aren't coordinated (v2).
+
 **Concurrency inside a run (M9 stage 3, ADR-012 §3):**
 - **Jobs:** `run_project` opens one `HttpClient` per source, so a source's rate limiter and circuit are shared by its streams. `_RunContext.run_streams` schedules **jobs**: one partition's windows of one stream, run in order by their own `UnitRunner`.
 - **Preparing a stream:** once the streams it reads from (parent, matrix_from) are done, the stream is prepared: lock, recover, plan, adopt resumable attempts, read parents. Preparing doesn't count against concurrency, since it may wait on another process's lock. The stream's lock is held until its last job ends.

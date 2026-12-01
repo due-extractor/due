@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import certifi
 import httpx
@@ -39,6 +40,7 @@ from due.http.limits import LimitTracker
 from due.http.ratelimit import RateLimiter, parse_retry_after, requested_wait
 from due.http.request import Renderer, RequestParts
 from due.http.retry import RetryPolicy, classify_exception
+from due.http.shared_rate import open_shared
 from due.secrets import SecretResolver
 from due.spec import models as m
 from due.spec.loader import builtin_defaults
@@ -145,6 +147,8 @@ class HttpClient:
         self.rate = RateLimiter(rl.requests_per_second, rl.burst, rl.adaptive,
                                 float(internal["ratelimit_remaining_fraction"]), self._retry_after_max,
                                 rl.backoff_field, self.clock)  # fmt: skip
+        if rl.scope == "machine":  # one limit per API host for every DUE process here (ADR-012 §4)
+            self.rate.shared = open_shared(_host_key(source.base_url))
         self._slots = asyncio.Semaphore(rl.max_concurrency)
         self.auth: Authenticator = build_authenticator(
             source.auth, renderer=self.renderer, send_raw=self._send_unauthenticated, clock=self.clock,
@@ -189,6 +193,8 @@ class HttpClient:
 
     async def aclose(self) -> None:
         await self._client.aclose()
+        if self.rate.shared is not None:
+            self.rate.shared.close()
 
     # ------------------------------------------------------------ building
 
@@ -337,6 +343,12 @@ class HttpClient:
     def _snippet(self, response: httpx.Response) -> str:
         text = response.text[: self._error_chars].strip()
         return f": {self.resolver.redact(text)}" if text else ""
+
+
+def _host_key(base_url: str) -> str:
+    """What the shared rate limit is keyed by: scheme://host[:port] of the source's base URL."""
+    parts = urlsplit(base_url)
+    return f"{parts.scheme}://{parts.netloc}".lower() if parts.netloc else base_url.lower()
 
 
 def _wait_text(seconds: float) -> str:

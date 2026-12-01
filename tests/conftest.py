@@ -50,3 +50,9 @@ streams:
   items:
     request: { path: /items }
 """
+
+
+@pytest.fixture(autouse=True)
+def _isolated_state_dir(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Machine-local state (shared rate slots) per test, never the user's real ~/.cache/due."""
+    monkeypatch.setenv("DUE_STATE_DIR", str(tmp_path_factory.mktemp("due-state")))

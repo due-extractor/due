@@ -148,6 +148,8 @@ class RateLimit(Model):
     """Obey Retry-After, X-RateLimit-* headers and a body backoff field."""
     backoff_field: str | None
     """JMESPath to a 'wait N seconds' field in the response body (e.g. Stack Exchange `backoff`)."""
+    scope: Literal["machine", "process"] = "machine"
+    """`machine`: one limit per API host for every DUE process here (parallel tasks); `process`: per run."""
 
 
 class ClientCert(Model):
