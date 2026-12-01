@@ -385,7 +385,12 @@ All APIs below responded on 2026-11-27.
        - Lock errors are now treated as temporary and retried with a short jittered pause, up to the lock timeout, both when opening and when reserving.
        - Measured: about 1 failing run in 14–22 before the fix, 0 in 40 after.
      - Coordination across machines (pods on different hosts) stays out of scope for v1, as ADR-012 says.
-  5. **Orchestrators:** `due plan --json --capacity auto` gives slots per table; `due schedule export --to airflow` gives one task per table, dependencies, pool slots and pool size.
+  5. ✅ **Orchestrators** (2026-12-01):
+     - `due plan --json --capacity auto | memory=<size>,cpus=<n>` reports the machine's capacity and, per table: slots of a 100-slot pool, expected memory, CPU share, the DUE budget its slots stand for, basis (measured or first-run estimate), and upstream tables.
+     - Capacity: the container limit, else available memory, minus a 1 GB reserve; cores honour the cgroup CPU quota.
+     - Slots: `ceil(max(memory need / memory, cpu need / cores) × 100)`, with memory need = measured peak × 1.25.
+     - `due schedule export --to airflow` writes a DAG (Airflow 2 and 3) with one task per table: `pool_slots`, `DUE__ENGINE__MEMORY` = the slots' memory, parent and `matrix_from` dependencies, and a final `refresh_slots` task. That task rewrites the slots file beside the DAG from the newest measurements, so the DAG follows table growth with no re-export and no DUE work at parse time.
+     - Verified: real Airflow 3.4 on the test VM parsed the generated 30-table DAG (31 tasks, pool `due_acme`, no import errors).
   6. **Validation:** repeat the Airflow experiments A, B and D on the test VM, and measure on x86 Linux. Gate: every table commits; peak memory ≤ budget in every perf case; 0 throttled requests when parallel tasks share an API on one machine; weighted scheduling at least as fast as a fixed pool.
 
 ### Staged releases (approved 2026-11-27)

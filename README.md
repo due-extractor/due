@@ -85,6 +85,7 @@
 - **Cost per table:** every table's peak memory, CPU time and requests are recorded in each run (`due runs`, the HTML report, OpenTelemetry), so you can size workers from real numbers.
 - **Parallel tables:** tables in one run load in parallel as far as memory and CPU allow (`run.max_concurrency` is the upper limit).
 - **Shared API limits:** parallel `due run`s on one machine (for example Airflow tasks) share each API's `requests_per_second` instead of each using all of it, so they don't trigger 429s.
+- **Airflow, sized by evidence:** `due schedule export all --to airflow --cron "0 2 * * *"` writes a DAG with one task per table. Each task takes the pool slots its table measured, with a matching memory budget, and the DAG keeps those slots current after every run. `due plan --json` shows the same numbers for any orchestrator.
 
 ## Install
 ```powershell

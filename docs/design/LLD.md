@@ -342,6 +342,16 @@ release: delete lock.json if owner matches
 
 **Run summary `<root>/_due/runs/<run_id>.json`:** the RunPlan, per-unit results (manifest refs and errors), events, exit code and the DUE version.
 
+**Orchestrator slots (M9 stage 5, ADR-012 §5):**
+- **Capacity:** `due.devx.slots.detect_capacity()` returns usable memory (cgroup limit, else `MemAvailable` or `GlobalMemoryStatusEx`, else total; minus `capacity_reserve`) and cores (`process_cpu_count`, capped by cgroup `cpu.max`). `parse_capacity()` also accepts `memory=…,cpus=…`.
+- **Slots per table:** `table_needs()` reads every partition state's `history[].cost` through `admission.expected` with `base_bytes=0`, since a task is a whole process.
+  - Memory need is the worst peak × `headroom`; first-run estimates add `process_base`.
+  - CPU need is the worst cpu_s / wall_s.
+  - Slots are `ceil(max(mem/memory, cpu/cores) × pool_slots)`, from 1 to pool_slots.
+  - `slot_memory()` turns slots back into the task's DUE budget (at least `min_memory`).
+- **`due plan --json`** emits `{capacity, pool_slots, tables:[{table, slots, memory_mb, budget_mb, cpu, basis, after}]}`. Without `--json`, the plan table is followed by a slots table.
+- **`due schedule export --to airflow`** (`due.devx.airflow`) bakes that JSON into the DAG as `EXPORTED`, and reads `<dag>.slots.json` beside it when present. Tasks run `<due> run <table> --project <path>` with `pool`, `pool_slots`, `env` (`DUE__ENGINE__MEMORY`) and `append_env`. A final `refresh_slots` task (`trigger_rule=all_done`) runs `due plan --json -o <slots file>`. The pool must be created once (the CLI prints the command).
+
 **Shared API rate limit (M9 stage 4, ADR-012 §4):**
 - **Setup:** with `rate_limit.scope: machine` (the default), `HttpClient` gives its `RateLimiter` a `due.http.shared_rate.SharedSlots` for its host, `scheme://netloc` of `base_url`.
 - **Each request:** `acquire()` reserves a slot in `rate-slots.sqlite`, under `DUE_STATE_DIR` or `~/.cache/due`. The table is `slots(host, tat, hold)`, written in a `BEGIN IMMEDIATE` transaction in WAL mode, with a busy timeout of `internal.http.shared_rate_lock_timeout`.

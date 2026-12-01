@@ -105,4 +105,8 @@ All are measured or derived at run time where possible.
   - SQLite (standard library, with locking across processes) holds a GCRA schedule per API host on wall-clock time, so the limit is one schedule rather than N copies.
   - Retry-After holds are shared, and failures fall back to per-process limiting.
   - Three real processes against a 20 req/s API: 0 rejections shared, against 3 rejections with `scope: process`.
+- **Stage 5, 2026-12-01: orchestrator slots and the Airflow DAG.**
+  - The DAG doesn't run DUE at parse time, because Airflow parses DAG files every few seconds. Instead, a last task writes the slots file and the next parse reads it. Slots therefore follow the newest measurements one run later.
+  - Each task's memory budget is set to the memory its slots stand for, so if a table grows past its reservation, DUE stops it cleanly rather than crowding its neighbours.
+  - Verified on real Airflow 3.4.
   - Also fixed: the generated field reference rendered union types with a raw `|`. That broke 7 Markdown table rows (including `sources`). Unions now read "X or Y", and the type cell is escaped.

@@ -179,12 +179,33 @@ def plan_cmd(
     selection: Annotated[list[str] | None, typer.Argument(help="Sources or streams (default: all).")] = None,
     project: ProjectOpt = Path(),
     profile: ProfileOpt = None,
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Machine-readable: capacity and slots per table (orchestrators).")
+    ] = False,
+    capacity: Annotated[
+        str, typer.Option("--capacity", help="'auto' (detect this machine) or memory=<size>,cpus=<n>.")
+    ] = "auto",
+    output: Annotated[Path | None, typer.Option("--output", "-o", help="With --json: write here.")] = None,
 ) -> None:
-    """Show the units and windows a run would process, with estimated requests and time (from history)."""
+    """Show the units and windows a run would process, with estimated requests and time (from history),
+    and the orchestrator slots each table needs on this machine (ADR-012)."""
     from due.devx.plan import plan, totals
+    from due.devx.slots import parse_capacity, plan_json
     from due.units import format_duration
 
     loaded = load_project(project, profile)
+    machine = parse_capacity(capacity)
+    if as_json:
+        import json
+
+        indent = int(builtin_defaults()["internal"]["devx"]["json_indent"])
+        doc = json.dumps(plan_json(loaded, machine, selection), indent=indent) + "\n"
+        if output is None:
+            out.print(doc, markup=False, highlight=False, end="")
+        else:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(doc, encoding="utf-8")
+        return
     _, rows = asyncio.run(plan(loaded, selection))
     table = Table(pad_edge=False, title="plan", title_justify="left")
     for col in ("stream", "partition", "window", "kind", "status", "requests", "time", "basis"):
@@ -212,6 +233,20 @@ def plan_cmd(
         f"{t['planned']} of {t['units']} unit(s) to run · ~{t['requests']} request(s){unknown} · "
         f"~{format_duration(timedelta(seconds=t['seconds']))} at the configured rate limits"
     )
+    sized = plan_json(loaded, machine, selection)
+    slots = Table(pad_edge=False, title=f"slots on this machine: {machine.describe()}", title_justify="left")
+    for col in ("table", "slots", "memory", "cpu", "basis", "after"):
+        slots.add_column(col, overflow="fold")
+    for row in sized["tables"]:
+        slots.add_row(
+            escape(row["table"]),
+            f"{row['slots']}/{sized['pool_slots']}",
+            f"{row['memory_mb']:,} MB",
+            f"{row['cpu']:g}",
+            row["basis"],
+            escape(", ".join(row["after"]) or "-"),
+        )
+    out.print(slots)
 
 
 # ---------------------------------------------------------------- test
@@ -430,11 +465,48 @@ def schedule_export(
     output: Annotated[
         Path | None, typer.Option("--output", "-o", help="Write here (default: print).")
     ] = None,
+    capacity: Annotated[
+        str, typer.Option("--capacity", help="Airflow: 'auto' (detect) or memory=<size>,cpus=<n>.")
+    ] = "auto",
+    project_path: Annotated[
+        str | None, typer.Option("--project-path", help="Airflow: the project's path where tasks run.")
+    ] = None,
+    due_command: Annotated[
+        str, typer.Option("--due-command", help="Airflow: how tasks call DUE (e.g. /opt/due/venv/bin/due).")
+    ] = "due",
 ) -> None:
-    """Write a ready-to-commit scheduler template that calls `due run`."""
+    """Write a ready-to-commit scheduler template that calls `due run`.
+
+    Airflow: one task per table in a pool standing for the machine; each task takes the slots its table
+    measured and gets the matching DUE memory budget; a last task keeps the slots up to date (ADR-012)."""
     from due.devx import schedule
 
     loaded = load_project(project, profile)
+    if to == "airflow":
+        from due.devx.airflow import dag_file, describe
+        from due.devx.analyze import safe_name
+        from due.devx.slots import parse_capacity, plan_json
+
+        machine = parse_capacity(capacity)
+        selection = None if target == "all" else target.split()
+        schedule.check_cron(cron)
+        base = loaded.project.name if target == "all" else f"{loaded.project.name}_{target}"
+        slug = safe_name(base.replace(".", "_"), "project").removeprefix("due_")
+        name, text = dag_file(
+            loaded, selection=selection, expr=cron, profile=profile, capacity=machine, capacity_arg=capacity,
+            project_path=project_path or str(loaded.root), due=due_command, slug=slug,
+        )  # fmt: skip
+        plan = plan_json(loaded, machine, selection)
+        if output is None:
+            out.print(f"[dim]# suggested path: {escape(name)} · {describe(plan)}[/dim]")
+            out.print(text, markup=False, highlight=False)
+            return
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(text, encoding="utf-8")
+        pool = f"due_{slug}"
+        out.print(f"[green]✔[/green] wrote {escape(str(output))} · {describe(plan)}")
+        out.print(f'create the pool once: airflow pools set {pool} {plan["pool_slots"]} "DUE: one machine"')
+        return
     name, text = schedule.export(
         to, project=loaded.project.name, target="" if target == "all" else target, expr=cron, profile=profile
     )
