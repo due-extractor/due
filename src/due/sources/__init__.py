@@ -21,7 +21,7 @@ import jmespath
 
 from due.decode import DecodeInput, decode_records
 from due.decode.select import normalize, select_json
-from due.errors import SourceError
+from due.errors import DecodeError, SourceError
 from due.hooks import load_hook
 from due.http.client import Fetched, HttpClient
 from due.http.request import RequestParts
@@ -30,8 +30,9 @@ from due.resources import check_parse
 from due.sources.window import Window, incremental_params, slices
 from due.spec import models as m
 from due.spec.loader import builtin_defaults
+from due.units import parse_size
 
-__all__ = ["Page", "StreamExtractor", "Window"]
+__all__ = ["Page", "Poisoned", "StreamExtractor", "Window"]
 
 
 @dataclass(frozen=True)
@@ -48,6 +49,20 @@ class Page:
     """What `reported_total` counts: records, or pages (from a paginator's total_pages_path)."""
     headers: Mapping[str, str] | None = None
     """Response headers (rate-limit headroom for `due doctor`)."""
+    poisoned: Poisoned | None = None
+    """Set when this page kept failing to decode and was skipped (`retry.on_poison_page: skip`)."""
+
+
+@dataclass(frozen=True)
+class Poisoned:
+    """A page that kept failing to decode (LLD §6): kept in `_rejected/` instead of its records."""
+
+    url: str
+    status: int
+    reason: str
+    attempts: int
+    raw: str
+    """The response body as text (a download keeps its first `download_chunk_bytes`)."""
 
 
 def _json_body(response: httpx.Response) -> Any:
@@ -82,6 +97,9 @@ class StreamExtractor:
         self.vars = dict(vars or {})
         self.root = root
         self.workdir = workdir
+        extract = builtin_defaults()["internal"]["extract"]
+        self._page_attempts = int(extract["page_decode_attempts"])
+        self._raw_bytes = parse_size(extract["download_chunk_bytes"])
 
     # ------------------------------------------------------------ public
 
@@ -176,14 +194,35 @@ class StreamExtractor:
             number += 1
             self.client.limits.count_page()
             download = self.stream.type == "file"
-            fetched = await self._send(parts, conditional, download)
-            if fetched.not_modified:
-                yield Page(number, str(fetched.response.url), fetched.response.status_code, [], True)
-                return
-            body, records = self._decode(fetched, ctx)
+            poisoned: Poisoned | None = None
+            for tried in range(1, self._page_attempts + 1):  # page layer (LLD §6): fetch it again
+                fetched = await self._send(parts, conditional, download)
+                if fetched.not_modified:
+                    yield Page(number, str(fetched.response.url), fetched.response.status_code, [], True)
+                    return
+                raw = self._raw(fetched)
+                try:
+                    body, records = self._decode(fetched, ctx)
+                    break
+                except DecodeError as exc:
+                    if tried < self._page_attempts:
+                        await self.client.clock.sleep(self.client.retry.delay(tried))
+                        continue
+                    url = self.client.resolver.redact(str(fetched.response.url))
+                    reason = f"page {number} failed to decode {tried} times: {exc}"
+                    if self.client.source.retry.on_poison_page == "fail":
+                        raise DecodeError(f"{reason} ({url})") from exc
+                    poisoned = Poisoned(
+                        url, fetched.response.status_code, reason, tried, self.client.resolver.redact(raw)
+                    )
+                    body, records = None, []
             self.client.limits.count_records(len(records))
-            nxt = paginator.next(parts, PageInfo(fetched.response, body, len(records), number))
-            total, kind = self._reported_total(body) if nxt is None else (None, "records")
+            if poisoned is not None:
+                nxt = paginator.skip(parts)
+                total, kind = None, "records"
+            else:
+                nxt = paginator.next(parts, PageInfo(fetched.response, body, len(records), number))
+                total, kind = self._reported_total(body) if nxt is None else (None, "records")
             yield Page(
                 number,
                 str(fetched.response.url),
@@ -193,8 +232,16 @@ class StreamExtractor:
                 reported_total=total,
                 total_kind=kind,
                 headers=dict(fetched.response.headers),
+                poisoned=poisoned,
             )
             parts = nxt
+
+    def _raw(self, fetched: Fetched) -> str:
+        """The page as text, kept in case it turns out to be a poison page."""
+        if fetched.path is None:
+            return fetched.response.content.decode("utf-8", errors="replace")
+        with fetched.path.open("rb") as fh:
+            return fh.read(self._raw_bytes).decode("utf-8", errors="replace")
 
     def _reported_total(self, body: Any) -> tuple[int | None, str]:
         """The API's total from the last page (SPEC §3.8): `reconcile_total.path`, else the paginator's."""

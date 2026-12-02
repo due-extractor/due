@@ -522,6 +522,20 @@ def load_source(
         except ValidationError as exc:
             issues += _validation_issues(exc, m.Stream, dict(sraw), doc, prefix)
     issues += _stream_graph_issues({k: v.spec for k, v in streams.items()}, doc)
+    if source_spec is not None and source_spec.retry.on_poison_page == "skip":  # LLD §6
+        for sname, es in streams.items():
+            if not m.poison_skippable(es.spec.paginate):
+                where: tuple[str | int, ...] = ("streams", sname, "paginate")
+                issues.append(
+                    Issue(
+                        f"retry.on_poison_page 'skip' can't step over a page with '{es.spec.paginate.type}' "
+                        "paging (its next request comes from the page itself); use none, page_number, "
+                        "offset_limit or time_window, or on_poison_page 'fail'",
+                        doc.path,
+                        where,
+                        doc.line_of(where) or doc.line_of(("streams", sname)),
+                    )
+                )
     if source_spec is None or any(i.severity == "error" for i in issues):
         return None, issues
     return EffectiveSource(path, source_spec, streams, src_origins, src_eff), issues

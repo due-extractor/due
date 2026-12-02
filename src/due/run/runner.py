@@ -64,7 +64,7 @@ from due.run.records import (
 )
 from due.run.spill import SpillMap, pack, unpack
 from due.secrets import SecretResolver
-from due.sources import Page, StreamExtractor
+from due.sources import Page, Poisoned, StreamExtractor
 from due.sources.window import Window
 from due.spec import models as m
 from due.spec.loader import EffectiveSource, LoadedProject, builtin_defaults
@@ -83,6 +83,7 @@ _COUNTS = (
     "rejected",
     "out_of_window",
     "pages",
+    "poisoned_pages",
 )
 
 
@@ -351,6 +352,8 @@ class _Work:
     max_cursor: Any = None
     seen_segments: list[str] = field(default_factory=list)
     fields: dict[str, set[str]] = field(default_factory=dict)
+    events: list[dict[str, Any]] = field(default_factory=list)
+    """Alert events raised while extracting (poisoned pages)."""
 
 
 Progress = Callable[[dict[str, Any]], None]
@@ -563,6 +566,8 @@ class UnitRunner:
                 self.lock.renew()
                 if self.guard is not None:
                     self.guard.check(f"on page {work.counts['pages']}")
+                if page.poisoned is not None:
+                    self._poisoned(page.poisoned, work, rejected, ctx)
                 for raw in page.records:
                     self._record(raw, work, writer, rejected, index, window, ctx, extracted_at)
                 if self.progress is not None:
@@ -590,7 +595,7 @@ class UnitRunner:
             ),
         )
         result.integrity = [c.as_dict() for c in checks]
-        result.events = self._events(checks)
+        result.events = self._events(checks) + work.events
         manifest["integrity"], manifest["pii_detected"] = result.integrity, self.pii.events
         blocking = failed(checks)
         if blocking:  # SPEC §3.8: no commit; the previous data stays current and state doesn't move
@@ -662,6 +667,18 @@ class UnitRunner:
         writer.write(record)
         counts["written"] += 1
         counts["inserted" if op == "insert" else "updated"] += 1
+
+    def _poisoned(self, page: Poisoned, work: _Work, rejected: PartWriter, ctx: RecordContext) -> None:
+        """`retry.on_poison_page: skip` (LLD §6): keep the raw page in `_rejected/` and raise an alert."""
+        p = ctx.prefix
+        rejected.write(
+            self.pii.apply(
+                {f"{p}reject_reason": f"poison page: {page.reason}", f"{p}page_url": page.url,
+                 f"{p}page_status": page.status, f"{p}raw": page.raw}
+            )
+        )  # fmt: skip
+        work.counts["poisoned_pages"] += 1
+        work.events.append({"event": "page.poisoned", "message": f"{page.reason}; skipped ({page.url})"})
 
     def _index_stored_overlap(self, index: KeyIndex, unit: UnitPlan) -> None:
         """Backfill (G2): records already stored by OTHER current windows overlapping this one are skipped.

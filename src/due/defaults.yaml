@@ -176,6 +176,7 @@ internal:
     auto_record_keys: [data, results, items, records, list, value]   # SPEC §3.4, tried when `records` is omitted
     csv_encoding: utf-8-sig            # strips a UTF-8 BOM when present
     download_chunk_bytes: 1MB          # streaming download chunk size (file / report downloads)
+    page_decode_attempts: 3            # a page that fails to decode is fetched again, up to this many times in all (LLD §6)
     preview_records: 20                # default for `due preview -n`
     preview_columns: 8                 # columns shown in the preview table (all fields with --json)
     preview_column_width: 40           # max characters per preview table cell

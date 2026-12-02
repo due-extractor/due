@@ -2,7 +2,7 @@
 
 <sub>DUE · by Abhishek Manjunatha</sub>
 
-_**Frozen** 2026-11-27 (spec_version 1)._ Changes require a decisions-log entry in DUE_PLAN.md §9. This document is normative for the pydantic models. The JSON Schema `due-spec-v1.schema.json` is generated from them (ADR-001).
+_**Final for 1.0** (spec_version 1): design frozen 2026-11-27, audited and finalised 2026-12-02 (DUE_PLAN.md §9, Change 10)._ Within 1.x, changes are additive only. A breaking change needs spec_version 2, a new major version and a `due migrate` step. Changes require a decisions-log entry in DUE_PLAN.md §9. This document is normative for the pydantic models. The JSON Schema `due-spec-v1.schema.json` is generated from them (ADR-001).
 
 A **project** is a folder:
 ```
@@ -201,7 +201,9 @@ retry:
   retry_on: [timeout, connect, 408, 429, 500, 502, 503, 504]
   circuit_breaker: { failures: 10, cooldown: 2m }
   stream_attempts: 2               # stream layer
-  on_poison_page: fail             # fail | skip
+  on_poison_page: fail             # fail | skip: a page that still fails to decode after 3 fetches
+                                   # skip = raw page to _rejected/ + page.poisoned alert, then carry on
+                                   # (none / page_number / offset_limit / time_window paging only)
   timeout: { connect: 10s, read: 60s }
 ```
 
@@ -249,7 +251,7 @@ streams:
       lookback: 1h
       safety_lag: 1m
       window_size: null            # e.g. 1d → split long ranges into daily windows (time_window)
-    full_refresh: { grain: day }   # for non-incremental: day | hour | run
+    # full_refresh: { grain: day } # instead of incremental: day | hour | run
     deletes: { mode: snapshot_diff, every: 7d }   # optional
     matrix: { repo: [python/cpython, pandas-dev/pandas] }   # §3.6
     pii: { fields: { user.email: hash, body: allow } }   # §3.7

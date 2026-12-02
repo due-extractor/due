@@ -58,6 +58,9 @@ class NoPagination:
     def next(self, parts: RequestParts, page: PageInfo) -> RequestParts | None:
         return None
 
+    def skip(self, parts: RequestParts) -> RequestParts | None:
+        return None  # one request: skipping it ends the sequence
+
 
 @dataclass
 class PageNumber:
@@ -87,6 +90,11 @@ class PageNumber:
         """Resume (G6): the page counter lives in the request."""
         self.page = int(parts.params.get(self.spec.param, self.spec.start))
 
+    def skip(self, parts: RequestParts) -> RequestParts | None:
+        """The request after a poisoned page (`on_poison_page: skip`): the next page number."""
+        self.page += 1
+        return _with_params(parts, self._params())
+
 
 @dataclass
 class OffsetLimit:
@@ -110,6 +118,11 @@ class OffsetLimit:
 
     def restore(self, parts: RequestParts) -> None:
         self.offset = int(parts.params.get(self.spec.offset_param, self.spec.start))
+
+    def skip(self, parts: RequestParts) -> RequestParts | None:
+        """The request after a poisoned page (`on_poison_page: skip`): the next offset."""
+        self.offset += self.spec.limit
+        return _with_params(parts, {self.spec.offset_param: self.offset})
 
 
 @dataclass
@@ -210,6 +223,17 @@ class LoopGuard:
 
     def next(self, parts: RequestParts, page: PageInfo) -> RequestParts | None:
         nxt = self.inner.next(parts, page)
+        return self._check(nxt) if nxt is not None else None
+
+    def skip(self, parts: RequestParts) -> RequestParts | None:
+        """The request after a poisoned page. Only paginators whose next request doesn't come from
+        the page body can do this (`skippable`); `due validate` rejects `skip` for the others."""
+        skip = getattr(self.inner, "skip", None)
+        if not callable(skip):
+            raise DecodeError(
+                "this pagination type takes its next page from the page itself; it can't skip one"
+            )
+        nxt = skip(parts)
         return self._check(nxt) if nxt is not None else None
 
     def restore(self, parts: RequestParts) -> RequestParts:

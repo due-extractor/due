@@ -111,6 +111,43 @@ def validate_cmd(
     raise typer.Exit(ExitCode.CONFIG if failed else ExitCode.OK)
 
 
+# ---------------------------------------------------------------- migrate
+
+
+@app.command("migrate")
+def migrate_cmd(
+    project: ProjectOpt = Path(),
+    check: Annotated[
+        bool, typer.Option("--check", help="Change nothing; exit 1 if any file needs migrating (for CI).")
+    ] = False,
+) -> None:
+    """Upgrade spec files to the current spec_version, keeping comments (NFR8)."""
+    from due.spec.migrate import CURRENT, migrate
+
+    reports = migrate(project, write=not check)
+    marks = {"current": "[green]✔[/green]", "migrated": "[yellow]↑[/yellow]"}
+    for r in reports:
+        version = "?" if r.version is None else str(r.version)
+        label = {"current": "up to date", "migrated": "needs migrating" if check else "migrated"}.get(
+            r.status, r.status
+        )
+        out.print(f"{marks.get(r.status, '[red]✖[/red]')} {escape(str(r.path))}  v{version}  {label}")
+        for note in r.notes:
+            out.print(f"    {escape(note)}")
+    problems = [r for r in reports if r.problem]
+    pending = [r for r in reports if r.status == "migrated"]
+    if problems:
+        out.print(f"[red]✖ {len(problems)} file(s) can't be migrated[/red]")
+        raise typer.Exit(ExitCode.CONFIG)
+    if not pending:
+        out.print(f"[green]✔ all {len(reports)} file(s) are at spec_version {CURRENT}[/green]")
+    elif check:
+        out.print(f"[yellow]{len(pending)} file(s) need `due migrate`[/yellow]")
+        raise typer.Exit(ExitCode.FAILED)
+    else:
+        out.print(f"[green]✔ migrated {len(pending)} file(s) to spec_version {CURRENT}[/green]")
+
+
 # ---------------------------------------------------------------- config show
 
 

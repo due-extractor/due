@@ -720,6 +720,14 @@ class Source(Model):
         return v.rstrip("/")
 
 
+def poison_skippable(spec: Paginator) -> bool:
+    """Can a poisoned page be stepped over (`on_poison_page: skip`)? Only when the next request
+    doesn't come from the page's own body: no paging, page numbers, offsets, or time windows of those."""
+    if isinstance(spec, TimeWindowPaginator):
+        return spec.inner is None or poison_skippable(spec.inner)
+    return isinstance(spec, NonePaginator | PageNumberPaginator | OffsetLimitPaginator)
+
+
 class SourceFile(Model):
     spec_version: Literal[1]
     """Spec format version."""

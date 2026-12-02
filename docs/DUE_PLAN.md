@@ -442,6 +442,13 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 - Added to v2: Kafka destination, `due compact`.
 - Recorded that real-time streaming is a non-goal (Kafka's job).
 
+**Change 10, 2026-12-02 (approved): spec v1 is final for 1.0.**
+- **Audit:** every spec field was checked against the code. Only `retry.on_poison_page` was never read; `fail` worked only by accident, and the page-layer decode retry (LLD §6) didn't exist. The user chose to build both, with `skip` limited to paging that can step over a page (the others are rejected by `due validate`).
+- **Examples:** the SPEC_V1 project example validates. The stream example showed `incremental` and `full_refresh` together, which `due validate` rejects; `full_refresh` is now a commented alternative.
+- **`spec_version` stays 1:** every change since the 2026-11-27 freeze was additive (Changes 7 and 9, clarifications C1–C3, defaults).
+- **`due migrate`** (with `--check`) is built: a registry of version steps, applied in order and written back with comments kept. It's empty while v1 is the only version. Rewriting a file needs ruamel.yaml (the `ui` extra), only when there is something to change.
+- **CHANGELOG.md** covers every release since 0.3.1.
+
 **Change 9, 2026-12-01 (approved): resource-aware execution replaces the fixed 200 MB memory target.**
 - **Why:** DUE is general-purpose. It must fit any environment, from small containers to large shared Airflow workers, without hand-tuned or fixed values.
   - A fixed 200 MB failed in practice: Parquet on x86 Linux measured 206–209 MB.
@@ -504,8 +511,8 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
   - real S3 and ADLS e2e;
   - the 5-minute first-run check on all three OSes;
   - a recorded test of the report-poll source;
-  - the docs site, Docker image and CHANGELOG;
-  - the spec freeze and `due migrate`.
+  - the docs site and Docker image;
+  - ~~the spec freeze and `due migrate`~~ ✅ 2026-12-02 (Change 10), with the CHANGELOG;
 
 **M8 notes, 2026-11-28.**
 - **`due ui`** (extra `ui`: Starlette, uvicorn, ruamel.yaml) serves one project on loopback only. A non-loopback `--host` is refused.
@@ -570,7 +577,7 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 **M6 notes, 2026-11-28.**
 - **Events:** every run produces the LLD §4.10 events.
   - They're written to the run summary, delivered to alert channels, printed by the CLI (`observe.log_format: json` prints one JSON object per line) and shown in the HTML report.
-  - `circuit.opened` and `page.poisoned` still surface as `stream.failed`, with the reason in the message.
+  - `circuit.opened` still surfaces as `stream.failed`, with the reason in the message. `page.poisoned` is its own event since 2026-12-02 (`on_poison_page: skip`).
 - **Alerts:**
   - Each channel gets one grouped message per run, most severe events first.
   - A rule's `throttle` holds back an identical alert (same rule, event, stream, partition and check or field). The last-sent stamps live in the lake (`_due/alerts/throttle.json`), so throttling works across runs and machines.
@@ -644,4 +651,4 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 1. Rotate the leaked Slack webhook (D1).
 2. Create the new `due` GitHub repo (empty for now).
 3. ~~Design review~~ ✅ approved 2026-11-27, spec v1 frozen.
-4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅ · ~~M3 (sources, pagination, decoders, `due preview`)~~ ✅. ~~local NDJSON sink + `due run`~~ ✅. **Release 0.1 is feature-complete** (local `file://` lake). ~~M4 (cloud storage via fsspec, Parquet/CSV/Avro, delete detection, resume, `matrix_from`, retention, backfill, retry, crash suite)~~ ✅. **Release 0.3 is published as `due-extractor` 0.3.1** (it includes 0.1; `v0.3.0` was tagged but never published). ~~M5 (integrity checks and PII)~~ ✅ · ~~M6 (alerting and observability)~~ ✅. **Release 0.5 is published** (`due-extractor` 0.5.0). ~~M7 (developer UX)~~ ✅. **Release 0.7 is published** (`due-extractor` 0.7.0). ~~M8 (local UI)~~ ✅. **Release 0.9 is published** (`due-extractor` 0.9.0). **1.0 in progress:** ~~contract, e2e and perf test tiers, security scan~~ ✅ (with the memory fixes they forced). ~~Airflow resource experiment~~ ✅ → Change 9 / ADR-012. ~~M9 (resource-aware execution)~~ ✅. **Next:** the remaining Phase 4 items, the docs site, Docker image and spec freeze.
+4. Phase 3: ~~M1 (Foundation)~~ ✅ · ~~Change 7 (field tags + params)~~ ✅. ~~M2 (HTTP core)~~ ✅ · ~~M3 (sources, pagination, decoders, `due preview`)~~ ✅. ~~local NDJSON sink + `due run`~~ ✅. **Release 0.1 is feature-complete** (local `file://` lake). ~~M4 (cloud storage via fsspec, Parquet/CSV/Avro, delete detection, resume, `matrix_from`, retention, backfill, retry, crash suite)~~ ✅. **Release 0.3 is published as `due-extractor` 0.3.1** (it includes 0.1; `v0.3.0` was tagged but never published). ~~M5 (integrity checks and PII)~~ ✅ · ~~M6 (alerting and observability)~~ ✅. **Release 0.5 is published** (`due-extractor` 0.5.0). ~~M7 (developer UX)~~ ✅. **Release 0.7 is published** (`due-extractor` 0.7.0). ~~M8 (local UI)~~ ✅. **Release 0.9 is published** (`due-extractor` 0.9.0). **1.0 in progress:** ~~contract, e2e and perf test tiers, security scan~~ ✅ (with the memory fixes they forced). ~~Airflow resource experiment~~ ✅ → Change 9 / ADR-012. ~~M9 (resource-aware execution)~~ ✅. ~~Spec freeze~~ ✅. **Next:** the remaining Phase 4 items, the docs site and Docker image.

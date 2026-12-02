@@ -442,7 +442,7 @@ release: delete lock.json if owner matches
 | `TransientHTTPError` (timeout, connect, 408, 429, 5xx) | yes (request layer) | http | retry, then `StreamFailed` |
 | `AuthError` (401/403) | one refresh | http/auth | refresh once, then fatal for the stream |
 | `ClientHTTPError` (other 4xx) | no | http | fatal for the stream |
-| `DecodeError` | yes (page layer, 2×) | decode | then `on_poison_page` |
+| `DecodeError` | yes (page layer: `internal.extract.page_decode_attempts`, 3 tries in all, backoff between) | decode | then `on_poison_page` |
 | `RecordRejected` (unparseable, missing key or cursor) | — | decode / integrity.required | record goes to `_rejected/` with the reason |
 | `IntegrityFailed` | no | integrity.checks | no commit, `integrity.failed` |
 | `LimitExceeded` | no | http.limits | stop the unit, no commit, exit 3 |
@@ -454,6 +454,14 @@ release: delete lock.json if owner matches
 
 Every error carries `source`, `stream`, `partition`, `attempt_id` and a redacted `request` summary (method, URL without secrets, status).
 
+**Poison pages (built 2026-12-02):** `StreamExtractor._paginate` fetches a page that raises `DecodeError` again, up to `page_decode_attempts` times, waiting `retry.backoff` between tries.
+- **`on_poison_page: fail`** (default): the unit fails with the page number, the tries and the redacted URL. It isn't retried as a whole stream, because the same page would fail again.
+- **`skip`:** the page becomes a `Poisoned` marker (URL, status, reason, tries, and the redacted raw body; a download keeps its first `download_chunk_bytes`).
+  - The runner writes one `_rejected/` record (`_due_reject_reason`, `_due_page_url`, `_due_page_status`, `_due_raw`) through the PII guard.
+  - It counts `poisoned_pages` and adds a `page.poisoned` event (error level, so it raises an alert).
+  - Paging continues through the paginator's `skip()`: page number + 1, or offset + limit. With no paging, or a time-window slice, the sequence just ends.
+  - Cursor, next-URL, Link-header and hook paging take their next request from the page body, so they can't skip. `due validate` rejects `skip` for them, at the stream's `paginate` line.
+
 ---
 
 ## 7. CLI
@@ -462,6 +470,7 @@ Every error carries `source`, `stream`, `partition`, `attempt_id` and a redacted
 |---|---|
 | `due init [--from-url U \| --from-curl "…" \| --from-har F \| --from-postman F \| --from-openapi U]` | Create a project or source with the wizard |
 | `due validate [source]` | Schema, secrets and reference checks |
+| `due migrate [--check]` | Upgrade spec files to the current `spec_version`, keeping comments (`--check`: change nothing, exit 1 if any file needs it) |
 | `due doctor [source.stream]` | Live checks: auth, selector, pagination termination, overlap, ordering stability, rate headroom |
 | `due plan [selection]` | Show units, windows and estimated requests, time and quota |
 | `due preview source.stream [-n 50]` | Fetch and show records in the terminal, writing nothing |
