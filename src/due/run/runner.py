@@ -25,7 +25,16 @@ import httpx
 
 from due import __version__
 from due.decode import DecodeInput, decode_records
-from due.errors import ConfigError, DueError, Issue, LimitExceeded, LockHeld, StorageError
+from due.errors import (
+    CircuitOpenError,
+    ConfigError,
+    DueError,
+    Issue,
+    LimitExceeded,
+    LockHeld,
+    StorageError,
+    TransientHTTPError,
+)
 from due.http.client import HttpClient
 from due.http.clock import Clock
 from due.http.limits import LimitTracker
@@ -61,7 +70,7 @@ from due.spec import models as m
 from due.spec.loader import EffectiveSource, LoadedProject, builtin_defaults
 from due.spec.params import param_defaults
 from due.spec.templating import TemplateEngine
-from due.units import parse_duration
+from due.units import format_duration, parse_duration
 
 _EXIT_FAILED, _EXIT_LIMIT = 1, 3  # due: allow-literal — CLI exit-code contract (errors.ExitCode)
 _COUNTS = (
@@ -107,6 +116,8 @@ class UnitResult:
     events: list[dict[str, Any]] = field(default_factory=list)
     cost: dict[str, Any] = field(default_factory=dict)
     """peak_mb, cpu_s, wall_s, requests, throttled (ADR-012 §1); also kept for failed units."""
+    attempts: int = 1
+    """Whole-unit attempts this run (`retry.stream_attempts`): more than 1 after a transient failure."""
 
 
 @dataclass
@@ -375,6 +386,9 @@ class UnitRunner:
         self._spills: list[SpillMap] = []
         self._meter: CostMeter | None = None
         self.last_cost: dict[str, Any] = {}
+        self.last_attempt: str | None = None
+        self.warnings: list[str] = []
+        """Run warnings raised while extracting (the caller moves them into the run's warnings)."""
 
     def resumable(self) -> bool:
         s = self.stream
@@ -403,6 +417,7 @@ class UnitRunner:
         resume = unit.resume if self.resumable() else None
         attempt = str(resume["attempt_id"]) if resume else new_ulid(self.clock.wall())
         result.attempt, result.resumed = attempt, resume is not None
+        self.last_attempt = attempt
         flagged = dict(((resume or {}).get("checkpoint") or {}).get("pii_flagged") or {})
         self.pii = replace(self.pii_template, flagged=flagged, events=[], hashed=False)  # per unit
         local = Path(tempfile.mkdtemp(prefix=f"due-{attempt}-"))
@@ -487,6 +502,16 @@ class UnitRunner:
             index_spill = SpillMap(self.budget.keyindex_rows, local, "keyindex")
             self._spills.append(index_spill)
             index = KeyIndex.load(self.store, L.keys(unit.partition), unit.seq, index_spill)
+            ceiling = self.project.project.engine.keyindex_max_rows
+            if len(index) > ceiling:  # LLD §4.4: still correct (it spills to disk), but slow and large
+                where = f"{unit.source}.{unit.stream}" + (f" [{unit.partition}]" if unit.partition else "")
+                warning = (
+                    f"{where}: the lookback key index holds {len(index):,} keys, above "
+                    f"engine.keyindex_max_rows ({ceiling:,}); a shorter incremental.lookback "
+                    f"(now {format_duration(inc.lookback)}) keeps it smaller and faster"
+                )
+                if warning not in self.warnings:  # once, even when the unit is tried again
+                    self.warnings.append(warning)
         if index is not None and unit.kind == "explicit":
             self._index_stored_overlap(index, unit)
         cursor_kind = "int" if inc and inc.cursor_type == "int" else "iso8601"
@@ -1401,16 +1426,64 @@ class _RunContext:
     async def _execute(
         self, runner: UnitRunner, unit: UnitPlan, parents: Any, src: str, name: str
     ) -> UnitResult:
-        try:
-            result = await runner.run(unit, parents)
-        except LimitExceeded as exc:
-            result = self._unit(src, name, unit, "limit", str(exc))
-            result.cost = dict(runner.last_cost)
-        except DueError as exc:
-            result = self._unit(src, name, unit, "failed", str(exc))
-            result.cost = dict(runner.last_cost)
+        """Run one unit; after a transient failure (the API kept failing once request retries were
+        used up, or the circuit opened), try the whole unit again up to `retry.stream_attempts`
+        times in all, from its last page checkpoint when it has one (HLD §6, retry layer 3)."""
+        retry = runner.client.source.retry
+        attempts = 0
+        while True:
+            attempts += 1
+            try:
+                result = await runner.run(unit, parents)
+            except LimitExceeded as exc:
+                result = self._unit(src, name, unit, "limit", str(exc))
+                result.cost = dict(runner.last_cost)
+            except (TransientHTTPError, CircuitOpenError) as exc:
+                if attempts < retry.stream_attempts:
+                    await self._again(runner, unit, f"{src}.{name}", attempts, retry, exc)
+                    continue
+                result = self._unit(src, name, unit, "failed", str(exc))
+                result.cost = dict(runner.last_cost)
+            except DueError as exc:
+                result = self._unit(src, name, unit, "failed", str(exc))
+                result.cost = dict(runner.last_cost)
+            break
+        result.attempts = attempts
+        self.result.warnings += runner.warnings
+        runner.warnings.clear()
         self.result.units.append(result)
         return result
+
+    async def _again(
+        self, runner: UnitRunner, unit: UnitPlan, label: str, attempts: int, retry: m.Retry, exc: DueError
+    ) -> None:
+        """Prepare the next whole-unit attempt: resume the failed attempt from its checkpoint, or
+        discard it and start fresh; then wait out the backoff and any open circuit."""
+        store, layout, failed_attempt = runner.store, runner.layout, runner.last_attempt
+        resume = None
+        if failed_attempt is not None:
+            manifest, _ = store.read_json(layout.manifest(failed_attempt))
+            if (
+                runner.resumable()
+                and unit.kind != "snapshot"
+                and isinstance(manifest, dict)
+                and manifest.get("checkpoint")
+                and not manifest.get("committing")
+            ):
+                resume = manifest
+            else:
+                store.delete(layout.manifest(failed_attempt))
+                store.remove_tree(layout.staging(failed_attempt))
+        unit.resume = resume
+        pause = max(retry.backoff.max.total_seconds(), runner.client.circuit.retry_in())
+        where = f"{label}" + (f" [{unit.partition}]" if unit.partition else "") + f" {unit.window_id}"
+        self.result.warnings.append(
+            f"{where}: attempt {attempts} of {retry.stream_attempts} failed ({exc}); trying again in "
+            f"{pause:.0f}s" + (" from its last checkpoint" if resume is not None else "")
+        )
+        runner.lock.renew()
+        await self.clock.sleep(pause)
+        runner.lock.renew()
 
     def _adopt(
         self,

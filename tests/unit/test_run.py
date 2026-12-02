@@ -434,3 +434,18 @@ def test_cli_run_and_unlock(make_project: Any, monkeypatch: pytest.MonkeyPatch) 
     declined = cli.invoke(app, ["unlock", "demo.items", "-C", str(root)], input="n\n")
     assert declined.exit_code == 1 and s.exists(L.lock)
     assert cli.invoke(app, ["unlock", "demo.nope", "-C", str(root)]).exit_code != 0
+
+
+def test_a_large_lookback_index_warns_once_with_advice(make_project: Any) -> None:
+    """LLD §4.4: above engine.keyindex_max_rows the run still works (the index spills) but warns."""
+    root = make_project(PROJECT + "engine: { keyindex_max_rows: 2 }\n", {"demo.yaml": source(INCR)})
+    rows = [{"id": i, "updated": "2026-11-28T05:30:00Z"} for i in range(3)]
+    first = run(root, lambda r: httpx.Response(200, json=rows), now=T0)
+    assert first.units[0].status == "committed" and not first.warnings  # nothing indexed yet
+    second = run(root, lambda r: httpx.Response(200, json=rows), now=T0 + timedelta(hours=1))
+    assert second.units[0].status == "committed" and second.units[0].counts["skipped_overlap"] == 3
+    advice = [w for w in second.warnings if "keyindex_max_rows" in w]
+    assert advice == [
+        "demo.items: the lookback key index holds 3 keys, above engine.keyindex_max_rows (2); "
+        "a shorter incremental.lookback (now 1h) keeps it smaller and faster"
+    ]

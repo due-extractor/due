@@ -229,7 +229,7 @@ recovery on next run (under lock):
   - key missing: `insert`
   - hash differs: `update`
   - hash equal: `skip` (an exact duplicate from the overlap)
-- **Memory:** the index is loaded into memory up to `keyindex_memory_rows` (default 200k since 1.0 hardening; it was 500k), and into a temp SQLite file beyond that, which keeps NFR2. Above `keyindex_max_rows` (default 20M), DUE warns and recommends a smaller lookback.
+- **Memory:** the index is loaded into memory up to `keyindex_memory_rows` (default 200k since 1.0 hardening; it was 500k), and into a temp SQLite file beyond that, which keeps NFR2. Above `keyindex_max_rows` (default 20M), DUE adds a run warning with the index size and the current lookback, recommending a smaller one (built 2026-12-02). The run still completes, because the index spills to disk.
 - **Backfills (`due backfill`) also check the lake itself** (changed 2026-11-28, Fix F3).
   - The lookback index only covers the recent overlap, so before extracting, a backfill window loads the `_due_hash` of every record in the other *current* windows it overlaps.
   - It excludes its own window (R1-01) and snapshot windows.
@@ -275,6 +275,12 @@ release: delete lock.json if owner matches
   - The body `backoff_field` holds new requests for that many seconds.
 - **Retry (as built in M2):** capped exponential backoff, `base = min(max, initial × multiplier^(n−1))`, with jitter `full` = random(0, base), `equal` = base/2 + random(0, base/2), or `none` = base. A server `Retry-After` raises the wait to at least that value, capped by `internal.http.retry_after_max` (15m). **When the server asks for more than that** (via `Retry-After`, or `X-RateLimit-Remaining: 0` with a far `X-RateLimit-Reset`), the request fails at once with `RateLimitedError`. The message gives the requested wait and the UTC time to run again. The adaptive limiter doesn't hold for such a wait either. Waiting the capped time and asking again couldn't succeed, and it kept runs busy for hours (found in 1.0 hardening: NASA's `DEMO_KEY` asked for 5h 45m). In adaptive mode the rate limiter's hold and the backoff overlap rather than add up. HTTP 429 doesn't count towards the circuit breaker. Only errors classified as retryable are retried (§6). Every attempt counts against `limits.max_requests`.
 - **Circuit breaker:** after N consecutive failures per host, the circuit opens and requests fail fast for the cooldown. Then it goes half-open and tries one request.
+- **Stream attempts (`retry.stream_attempts`, retry layer 3; built 2026-12-02):**
+  - When a unit fails with `TransientHTTPError` (request retries used up) or `CircuitOpenError`, `_RunContext._execute` runs the whole unit again, up to `stream_attempts` times in all (default 2).
+  - It first waits `max(backoff.max, the circuit's remaining cooldown)`, renewing the lock before and after.
+  - A resumable stream continues the failed attempt from its last page checkpoint (G6), so finished pages aren't fetched again. Otherwise the failed attempt's staging is deleted and the unit starts fresh.
+  - Other failures (4xx, auth, config, integrity, memory budget, `RateLimitedError`, safety limits) are not retried: trying again can't fix them.
+  - Each retry adds a run warning (attempt, error, wait, and whether it resumes), and the unit's `attempts` is recorded in the run summary.
 
 ### 4.8 Integrity evaluation (after the unit, before commit)
 | Check | Computation | Event on breach |

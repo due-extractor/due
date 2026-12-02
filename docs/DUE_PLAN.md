@@ -500,7 +500,7 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 - **Found by the live tier, fixed:** a 429 whose `Retry-After` was longer than `retry_after_max` (NASA's `DEMO_KEY`: 5h 45m) was retried after each capped 15m wait. One request could hang for about 2½ hours. Now it fails in seconds with `RateLimitedError` (the wait and when to run again), and the live connector test skips in that case.
 - **Still open for 1.0:**
   - ~~**M9, resource-aware execution** (Change 9)~~ ✅ all six stages done and validated on Airflow (2026-12-01);
-  - the `keyindex_max_rows` warning (LLD §4.4) and `retry.stream_attempts`: both are settings that were never built (`run.max_concurrency` was the third; M9 stage 3 built it);
+  - ~~the `keyindex_max_rows` warning (LLD §4.4) and `retry.stream_attempts`~~ ✅ built 2026-12-02. These were settings that existed in the spec but had never been built (`run.max_concurrency` was the third; M9 stage 3 built it). A unit that fails transiently now gets another whole attempt, resuming from its checkpoint, and an oversized lookback index produces a warning with advice;
   - real S3 and ADLS e2e;
   - the 5-minute first-run check on all three OSes;
   - a recorded test of the report-poll source;
