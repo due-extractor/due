@@ -501,7 +501,7 @@ class PollStep(Model):
     request: Request
     """Status request repeated until the report is ready."""
     until: str
-    """Condition on the status response that means 'ready' (e.g. status == 'DONE')."""
+    """Condition on the status response meaning 'ready' (status == 'DONE'); a missing field is undefined."""
     interval: Duration
     """Wait between polls."""
     timeout: Duration

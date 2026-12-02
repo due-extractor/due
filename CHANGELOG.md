@@ -23,6 +23,8 @@ breaking spec changes only come with a new major version and a `due migrate` ste
   - **Poison pages** (`retry.on_poison_page: fail | skip`): with `skip`, a page that keeps failing goes to `_rejected/` with its raw body, a `page.poisoned` alert fires, and the run carries on. This works with page-number, offset and time-window paging; `due validate` rejects it for others.
 - **`engine.keyindex_max_rows` warning:** an oversized lookback index produces a run warning with the size and the current lookback.
 - **`due migrate`** (with `--check` for CI): upgrades spec files to the current `spec_version`, keeping comments. Today every v1 file is already current.
+- **A first-run check** on Linux, Windows and macOS (install to first extraction, timed) gates every release.
+- **UniProt example connector:** a real asynchronous job API (create → poll → download), now part of the contract tests.
 - **Test tiers:** contract tests replaying recorded responses from every example connector, end-to-end tests of the real `due` executable, perf tests (1M records within a given memory budget, nightly), and a security scan (bandit, pip-audit) in CI.
 
 ### Changed
@@ -35,6 +37,8 @@ breaking spec changes only come with a new major version and a `due migrate` ste
 ### Fixed
 - `due query "SELECT * …"` crashed on timestamp columns (missing `pytz`).
 - Peak memory for large Parquet loads on x86 Linux, through streaming Parquet/Avro writes and Arrow's system allocator.
+- A report poll condition that named a field missing from the response (for example once a status call redirects to the results) crashed with a template error, or with `is not none` counted as ready too early. In conditions, a missing field is now undefined: false, unequal to anything, and testable with `is defined`. A condition that still cannot be evaluated fails with a clear error naming it.
+- `due test record` crashed on a GET that redirected (the redirect's body had not been read).
 
 ## [0.9.0] — 2026-11-28
 ### Added

@@ -387,6 +387,33 @@ def test_cassette_records_redacts_and_replays(make_project: Any, monkeypatch: py
         asyncio.run(cassette.replay(load_project(root, env={}), "demo.other"))
 
 
+def test_recorder_records_a_followed_redirect() -> None:
+    # a GET that gets a 303 stays a GET, and httpx sends it on with the original, unread body stream
+    # (a report poll that redirects to its results); recording it must not crash
+    def api(r: httpx.Request) -> httpx.Response:
+        if r.url.path == "/status":
+            return httpx.Response(303, headers={"location": "/results"}, json={"jobStatus": "FINISHED"})
+        return httpx.Response(200, json={"results": [1]})
+
+    class Network(httpx.AsyncBaseTransport):  # like the real transport: streams the body, never reads it
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            return api(request)
+
+    async def go() -> tuple[httpx.Response, cassette.Recorder]:
+        recorder = cassette.Recorder(Network())
+        async with httpx.AsyncClient(transport=recorder, follow_redirects=True) as client:
+            return await client.get("https://api.test/status"), recorder
+
+    response, recorder = asyncio.run(go())
+    assert response.json() == {"results": [1]}
+    assert [
+        (i["request"]["method"], i["request"]["url"], i["response"]["status"]) for i in recorder.interactions
+    ] == [
+        ("GET", "https://api.test/status", 303),
+        ("GET", "https://api.test/results", 200),
+    ]
+
+
 # ---------------------------------------------------------------- query / diff
 
 

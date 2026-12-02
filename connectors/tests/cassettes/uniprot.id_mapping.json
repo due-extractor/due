@@ -1,0 +1,147 @@
+{
+ "format": 1,
+ "selection": "uniprot.id_mapping",
+ "recorded_at": "2026-12-02T08:28:50.575227+00:00",
+ "due_version": "0.9.0",
+ "pages_cap": 2,
+ "pii_protected_records": 24,
+ "interactions": [
+  {
+   "request": {
+    "method": "POST",
+    "url": "https://rest.uniprot.org/idmapping/run?from=UniProtKB_AC-ID&ids=P05067%2CP04637%2CP38398%2CP00533%2CP69905%2CP68871%2CP01308%2CP12345%2CQ9Y6K9%2CP02768%2CP0DTC2&to=Gene_Name",
+    "body": ""
+   },
+   "response": {
+    "status": 200,
+    "headers": {
+     "vary": "accept,accept-encoding,x-uniprot-release,x-api-deployment-date, User-Agent",
+     "cache-control": "no-cache",
+     "content-type": "application/json",
+     "access-control-allow-credentials": "true",
+     "access-control-expose-headers": "Link, X-Total-Results, X-UniProt-Release, X-UniProt-Release-Date, X-API-Deployment-Date",
+     "x-api-deployment-date": "10-November-2026",
+     "strict-transport-security": "max-age=31536000; includeSubDomains; preload",
+     "date": "Wed, 02 Dec 2026 08:28:52 GMT",
+     "access-control-max-age": "1728000",
+     "x-uniprot-release": "2026_04",
+     "access-control-allow-origin": "*",
+     "connection": "keep-alive",
+     "access-control-allow-methods": "GET, PUT, POST, DELETE, PATCH, OPTIONS",
+     "access-control-allow-headers": "DNT,Keep-Alive,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,Range,Authorization",
+     "x-uniprot-release-date": "04-November-2026"
+    },
+    "encoding": "text",
+    "body": "{\"jobId\": \"3yoxSfgZBL\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "https://rest.uniprot.org/idmapping/status/3yoxSfgZBL",
+    "body": ""
+   },
+   "response": {
+    "status": 303,
+    "headers": {
+     "vary": "accept,accept-encoding,x-uniprot-release,x-api-deployment-date, User-Agent",
+     "cache-control": "no-cache",
+     "content-type": "application/json",
+     "access-control-allow-credentials": "true",
+     "access-control-expose-headers": "Link, X-Total-Results, X-UniProt-Release, X-UniProt-Release-Date, X-API-Deployment-Date",
+     "x-api-deployment-date": "10-November-2026",
+     "strict-transport-security": "max-age=31536000; includeSubDomains; preload",
+     "date": "Wed, 02 Dec 2026 08:28:52 GMT",
+     "access-control-max-age": "1728000",
+     "x-uniprot-release": "2026_04",
+     "location": "https://rest.uniprot.org/idmapping/results/3yoxSfgZBL",
+     "access-control-allow-origin": "*",
+     "connection": "keep-alive",
+     "access-control-allow-methods": "GET, PUT, POST, DELETE, PATCH, OPTIONS",
+     "access-control-allow-headers": "DNT,Keep-Alive,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,Range,Authorization",
+     "x-uniprot-release-date": "04-November-2026"
+    },
+    "encoding": "text",
+    "body": "{\"jobStatus\": \"FINISHED\"}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "https://rest.uniprot.org/idmapping/results/3yoxSfgZBL",
+    "body": ""
+   },
+   "response": {
+    "status": 200,
+    "headers": {
+     "vary": "accept,accept-encoding,x-uniprot-release,x-api-deployment-date, User-Agent",
+     "cache-control": "no-cache",
+     "content-type": "application/json",
+     "access-control-allow-credentials": "true",
+     "access-control-expose-headers": "Link, X-Total-Results, X-UniProt-Release, X-UniProt-Release-Date, X-API-Deployment-Date",
+     "x-api-deployment-date": "10-November-2026",
+     "strict-transport-security": "max-age=31536000; includeSubDomains; preload",
+     "date": "Wed, 02 Dec 2026 08:28:52 GMT",
+     "access-control-max-age": "1728000",
+     "x-uniprot-release": "2026_04",
+     "x-total-results": "12",
+     "access-control-allow-origin": "*",
+     "connection": "keep-alive",
+     "access-control-allow-methods": "GET, PUT, POST, DELETE, PATCH, OPTIONS",
+     "access-control-allow-headers": "DNT,Keep-Alive,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,Range,Authorization",
+     "x-uniprot-release-date": "04-November-2026"
+    },
+    "encoding": "text",
+    "body": "{\"results\": [{\"from\": \"P05067\", \"to\": \"APP\"}, {\"from\": \"P04637\", \"to\": \"TP53\"}, {\"from\": \"P38398\", \"to\": \"BRCA1\"}, {\"from\": \"P00533\", \"to\": \"EGFR\"}, {\"from\": \"P69905\", \"to\": \"HBA1\"}, {\"from\": \"P69905\", \"to\": \"HBA2\"}, {\"from\": \"P68871\", \"to\": \"HBB\"}, {\"from\": \"P01308\", \"to\": \"INS\"}, {\"from\": \"P12345\", \"to\": \"GOT2\"}, {\"from\": \"Q9Y6K9\", \"to\": \"IKBKG\"}, {\"from\": \"P02768\", \"to\": \"ALB\"}, {\"from\": \"P0DTC2\", \"to\": \"S\"}]}"
+   }
+  },
+  {
+   "request": {
+    "method": "GET",
+    "url": "https://rest.uniprot.org/idmapping/results/3yoxSfgZBL?size=500",
+    "body": ""
+   },
+   "response": {
+    "status": 200,
+    "headers": {
+     "vary": "accept,accept-encoding,x-uniprot-release,x-api-deployment-date, User-Agent",
+     "cache-control": "no-cache",
+     "content-type": "application/json",
+     "access-control-allow-credentials": "true",
+     "access-control-expose-headers": "Link, X-Total-Results, X-UniProt-Release, X-UniProt-Release-Date, X-API-Deployment-Date",
+     "x-api-deployment-date": "10-November-2026",
+     "strict-transport-security": "max-age=31536000; includeSubDomains; preload",
+     "date": "Wed, 02 Dec 2026 08:28:53 GMT",
+     "access-control-max-age": "1728000",
+     "x-uniprot-release": "2026_04",
+     "x-total-results": "12",
+     "access-control-allow-origin": "*",
+     "connection": "keep-alive",
+     "access-control-allow-methods": "GET, PUT, POST, DELETE, PATCH, OPTIONS",
+     "access-control-allow-headers": "DNT,Keep-Alive,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,Range,Authorization",
+     "x-uniprot-release-date": "04-November-2026"
+    },
+    "encoding": "text",
+    "body": "{\"results\": [{\"from\": \"P05067\", \"to\": \"APP\"}, {\"from\": \"P04637\", \"to\": \"TP53\"}, {\"from\": \"P38398\", \"to\": \"BRCA1\"}, {\"from\": \"P00533\", \"to\": \"EGFR\"}, {\"from\": \"P69905\", \"to\": \"HBA1\"}, {\"from\": \"P69905\", \"to\": \"HBA2\"}, {\"from\": \"P68871\", \"to\": \"HBB\"}, {\"from\": \"P01308\", \"to\": \"INS\"}, {\"from\": \"P12345\", \"to\": \"GOT2\"}, {\"from\": \"Q9Y6K9\", \"to\": \"IKBKG\"}, {\"from\": \"P02768\", \"to\": \"ALB\"}, {\"from\": \"P0DTC2\", \"to\": \"S\"}]}"
+   }
+  }
+ ],
+ "expect": {
+  "records": 12,
+  "pages": 1,
+  "more_pages": false,
+  "first_key": "[\"P05067\", \"APP\"]",
+  "last_key": "[\"P0DTC2\", \"S\"]",
+  "fields": [
+   "from",
+   "to"
+  ],
+  "missing_primary_key": 0,
+  "missing_cursor": 0,
+  "integrity": {
+   "min_records": "pass",
+   "volume_collapse": "skipped",
+   "max_rejected_ratio": "pass"
+  }
+ }
+}

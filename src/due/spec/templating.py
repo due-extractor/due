@@ -13,7 +13,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from urllib.parse import quote, urlencode
 
-from jinja2 import StrictUndefined, TemplateSyntaxError, meta
+from jinja2 import ChainableUndefined, StrictUndefined, TemplateSyntaxError, meta
 from jinja2.sandbox import SandboxedEnvironment
 
 # Names a template may reference at runtime (SPEC §0). Product contract, not tunable behaviour.
@@ -100,6 +100,7 @@ class TemplateEngine:
             hmac_sha256=_hmac_sha256,
         )
         self._env = env
+        self._conditions = env.overlay(undefined=ChainableUndefined)
 
     @staticmethod
     def is_template(text: str) -> bool:
@@ -119,8 +120,14 @@ class TemplateEngine:
         ]
 
     def evaluate(self, expression: str, context: Mapping[str, Any]) -> Any:
-        """Evaluate a sandboxed expression such as `status == 'DONE'` (report polling)."""
-        return self._env.compile_expression(expression, undefined_to_none=True)(**context)
+        """Evaluate a sandboxed condition such as `status == 'DONE'` (report polling).
+
+        Conditions test an API response whose shape can change between calls (a status body, then the
+        result it redirects to), so a field that is absent is undefined, not an error: it is false,
+        compares unequal (so does a path through it, `a.b`), and `field is defined` tests for it.
+        Templates stay strict.
+        """
+        return self._conditions.compile_expression(expression, undefined_to_none=True)(**context)
 
     def render(self, text: str, context: Mapping[str, Any]) -> str:
         return self._env.from_string(text).render(**context)

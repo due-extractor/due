@@ -1,0 +1,32 @@
+# UniProt ID mapping: an asynchronous job API (report stream: create → poll → download), no key needed.
+# POST /idmapping/run submits a job (protein accessions → gene names) and returns {"jobId"};
+# /idmapping/status/<job> answers {"jobStatus": "RUNNING"} until the job is done, then redirects (303)
+# to the results, which DUE follows, so `until` accepts either shape; /idmapping/results/<job> downloads.
+# Mapping to gene names keeps results small and flat ({from, to}); mapping to UniProtKB returns whole entries.
+spec_version: 1
+source:
+  name: uniprot
+  base_url: https://rest.uniprot.org
+streams:
+  id_mapping:
+    type: report
+    steps:
+      create:
+        request:
+          method: POST
+          path: /idmapping/run
+          params:
+            ids: "P05067,P04637,P38398,P00533,P69905,P68871,P01308,P12345,Q9Y6K9,P02768,P0DTC2"
+            from: UniProtKB_AC-ID
+            to: Gene_Name
+        extract: { job: jobId }
+      poll:
+        request: { path: "/idmapping/status/{{ steps.create.job }}" }
+        until: "jobStatus == 'FINISHED' or results is defined"
+        fail_if: "jobStatus == 'ERROR'"
+        interval: 2s
+        timeout: 2m
+      download:
+        request: { path: "/idmapping/results/{{ steps.create.job }}", params: { size: 500 } }
+    records: results
+    primary_key: [from, to]

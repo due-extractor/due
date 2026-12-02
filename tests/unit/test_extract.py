@@ -498,6 +498,43 @@ def test_report_failure_timeout_and_inline_records(tmp_path: Path) -> None:
     assert pages[0].records == [{"x": 1}]
 
 
+def test_poll_conditions_treat_absent_fields_as_undefined(tmp_path: Path) -> None:
+    # UniProt-style: the status body is {"jobStatus": ...} until done, then a 303 to the results, so
+    # the last poll body has no jobStatus at all. That must neither crash nor count as ready too early.
+    state = {"polls": 0}
+
+    def h(r: httpx.Request) -> httpx.Response:
+        if r.method == "POST":
+            return httpx.Response(200, json={"jobId": "j1"})
+        if r.url.path == "/status/j1":
+            state["polls"] += 1
+            if state["polls"] < 3:
+                return httpx.Response(200, json={"jobStatus": "RUNNING"})
+            return httpx.Response(303, headers={"location": "https://api.test/results/j1"})
+        if r.url.path == "/results/j1":
+            return httpx.Response(200, json={"results": [{"from": "A"}, {"from": "B"}]})
+        return httpx.Response(404)
+
+    block = """\
+type: report
+steps:
+  create: { request: { method: POST, path: /run }, extract: { job: jobId } }
+  poll:
+    request: { path: "/status/{{ steps.create.job }}" }
+    until: "jobStatus == 'FINISHED' or results is defined"
+    fail_if: "jobStatus == 'ERROR' or job.error.code == 1"
+    interval: 1s
+    timeout: 1m
+records: results
+"""
+    pages, _ = extract(tmp_path, block, h)
+    assert pages[0].records == [{"from": "A"}, {"from": "B"}] and state["polls"] == 3
+
+    broken = block.replace("until: \"jobStatus == 'FINISHED' or results is defined\"", 'until: "results + 1"')
+    with pytest.raises(SourceError, match="poll condition 'results \\+ 1' could not be evaluated"):
+        extract(tmp_path, broken, lambda r: httpx.Response(200, json={"jobId": "j1", "results": []}))
+
+
 def test_child_stream_per_parent(tmp_path: Path) -> None:
     # parent wiring is validated per source file (covered in test_preview_with_mock_transport);
     # here the extractor's per-parent fan-out is exercised directly

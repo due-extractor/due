@@ -233,7 +233,7 @@
 | `streams.<name>.steps.poll.request.headers` | optional | mapping → string | {} |  | Extra headers for this request (merged over `source.headers`). |
 | `streams.<name>.steps.poll.request.json` | optional | any | null (off) |  | JSON request body (for POST/PUT/PATCH). |
 | `streams.<name>.steps.poll.request.conditional` | optional | one of | none | none \| etag \| last_modified | Conditional requests to skip unchanged resources (HTTP 304). |
-| `streams.<name>.steps.poll.until` | **\*** when type: report and when poll is set | string |  |  | Condition on the status response that means 'ready' (e.g. status == 'DONE'). |
+| `streams.<name>.steps.poll.until` | **\*** when type: report and when poll is set | string |  |  | Condition on the status response meaning 'ready' (status == 'DONE'); a missing field is undefined. |
 | `streams.<name>.steps.poll.interval` | optional | duration | 10s |  | Wait between polls. |
 | `streams.<name>.steps.poll.timeout` | optional | duration | 30m |  | Give up after this long. |
 | `streams.<name>.steps.poll.fail_if` | optional | string | null (off) |  | Condition that means the report failed. |

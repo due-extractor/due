@@ -339,9 +339,9 @@ class StreamExtractor:
                     "body": last_body,
                     "steps": ctx["steps"],
                 }
-                if poll.fail_if and engine.evaluate(poll.fail_if, scope):
+                if poll.fail_if and _condition(engine, poll.fail_if, scope):
                     raise SourceError(f"report failed: condition {poll.fail_if!r} is true")
-                if engine.evaluate(poll.until, scope):
+                if _condition(engine, poll.until, scope):
                     break
                 if clock.monotonic() >= deadline:
                     raise SourceError(f"report not ready after {poll.timeout}; condition {poll.until!r}")
@@ -354,6 +354,14 @@ class StreamExtractor:
         self.client.limits.count_page()
         self.client.limits.count_records(len(records))
         yield Page(1, "report", 200, records)  # due: allow-literal — synthetic status for a completed report
+
+
+def _condition(engine: Any, expression: str, scope: Mapping[str, Any]) -> bool:
+    """A poll condition's truth; one that cannot be evaluated on this response is a clear source error."""
+    try:
+        return bool(engine.evaluate(expression, scope))
+    except Exception as exc:  # any template or type error in a user condition
+        raise SourceError(f"poll condition {expression!r} could not be evaluated: {exc}") from exc
 
 
 def dumps_record(record: Mapping[str, Any]) -> str:

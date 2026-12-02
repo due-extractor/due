@@ -348,7 +348,7 @@ All APIs below responded on 2026-11-27.
   - spec models, templating, secret resolvers
   - `due validate`
 - **M2. HTTP core** ✅ (2026-11-27): async client, auth and request chaining, rate limiter, retry, circuit breaker, ETag, proxy/CA/mTLS, safety limits. Chaos tests against httpbin.
-- **M3. Sources and pagination** ✅ (2026-11-28; report-poll is unit-tested only, since no free public report API exists): the 7 paginators; REST, GraphQL, SOAP, file, child and report-poll sources; decoders (JSON, XML, CSV, Excel, Parquet, archives); selectors; matrix runs.
+- **M3. Sources and pagination** ✅ (2026-11-28; report-poll was unit-tested only until 2026-12-02, when a recorded test against UniProt's ID-mapping job API was added): the 7 paginators; REST, GraphQL, SOAP, file, child and report-poll sources; decoders (JSON, XML, CSV, Excel, Parquet, archives); selectors; matrix runs.
 - **M4. Processing and lake** ✅ (2026-11-28; e2e-tested on a real GCS bucket, while S3 and ADLS are tested on fsspec `memory://` only):
   - dedup, typed CDC, lookback, backfill
   - fsspec sink (local, S3, GCS, ADLS) writing NDJSON, CSV, Parquet and Avro
@@ -488,7 +488,7 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
 
 **1.0 hardening notes, 2026-11-28 (test tiers).**
 - **New test tiers:**
-  - **contract** (`tests/contract/`, every PR): all 16 example connectors that need no key are replayed offline. The cassettes in `connectors/tests/cassettes/` were made with `due test record` (secrets redacted, PII hashed).
+  - **contract** (`tests/contract/`, every PR): all 17 example connectors that need no key are replayed offline. The cassettes in `connectors/tests/cassettes/` were made with `due test record` (secrets redacted, PII hashed).
   - **e2e** (`tests/e2e/`, every PR): the real `due` executable drives `init` → `validate` → `run` → `query`, then a source change → `run` → `diff` / `runs` / `report`, and a failed run fixed by `retry`. It runs against a local HTTP API.
   - **perf** (`tests/perf/`, nightly in `live.yml`): 1M records under 200 MB, as NDJSON, as Parquet, and incremental with the key index.
 - **Security job in CI:**
@@ -510,8 +510,11 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
   - ~~the `keyindex_max_rows` warning (LLD §4.4) and `retry.stream_attempts`~~ ✅ built 2026-12-02. These were settings that existed in the spec but had never been built (`run.max_concurrency` was the third; M9 stage 3 built it). A unit that fails transiently now gets another whole attempt, resuming from its checkpoint, and an oversized lookback index produces a warning with advice;
   - real S3 and ADLS e2e;
   - ~~the 5-minute first-run check on all three OSes~~ ✅ built 2026-12-02. `tools/first_run.py` replays a new user's path on a fresh environment: install the wheel with pip (dependencies from PyPI), `due init --from-url` on a public API, validate, preview, then run, and check the summary. Budgets: install ≤ 30 s (NFR1) and the whole path ≤ 5 min (NFR5). The `First run` workflow gates every release on Linux, Windows and macOS, runs nightly on Linux, and can be started by hand.
-    - Measured 2026-12-02: the ARM Linux test VM took 16.6 s in all (10 s install), with 208 records landed. This Windows PC took 120 s in all, but its install took 103 s, over the 30 s budget. The same wheel installs in 10 s on Linux, so the likely cause is the PC's real-time file scanning, not DUE. GitHub's Windows runner gives the clean-machine number;
-  - a recorded test of the report-poll source;
+    - Measured 2026-12-02: the ARM Linux test VM took 16.6 s in all (10 s install), with 208 records landed. This Windows PC took 120 s in all, but its install took 103 s, over the 30 s budget. The same wheel installs in 10 s on Linux, so the likely cause is the PC's real-time file scanning, not DUE. GitHub's runners confirmed it (First run #1, 208 records each): Ubuntu 8.9 s in all (5.5 s install), Windows 25.1 s (20.7 s install), macOS arm64 8.2 s (5.9 s install);
+  - ~~a recorded test of the report-poll source~~ ✅ 2026-12-02. The example connector `uniprot.id_mapping` drives UniProt's ID-mapping job API (no key): POST a job, poll its status, download the results. Its cassette replays in the contract tier. It found two bugs, both fixed with tests:
+    - a poll condition naming a field absent from the response crashed with a template error. UniProt's status call answers `{"jobStatus": "RUNNING"}` and then redirects to the results, so the last body has no `jobStatus`. `results is not none` was also true too early. Conditions now treat a missing field as undefined (false; `is defined` tests it), and a condition that still fails names itself in a `SourceError`;
+    - `due test record` crashed on a GET that was redirected, because httpx forwards the original body stream unread. The recorder now reads it first.
+    - Mapping to UniProtKB entries made a 5 MB cassette (the redirect returns whole entries), so the connector maps to gene names: about 7 KB. UniProt finished this small job before the first poll, so the cassette has no RUNNING response; unit tests cover waiting.
   - the docs site and Docker image;
   - ~~the spec freeze and `due migrate`~~ ✅ 2026-12-02 (Change 10), with the CHANGELOG;
 

@@ -16,8 +16,10 @@ from tests.conftest import MINIMAL_SOURCE, MakeProject
 @pytest.mark.parametrize("profile", ["dev", "cloud"])
 def test_sample_project_loads(connectors_dir: Path, profile: str) -> None:
     p = load_project(connectors_dir, profile, env={})
-    assert {"countries", "ecb", "github", "hackernews", "usgs", "wikipedia", "dneonline"} <= set(p.sources)
-    assert len(p.sources) == 16
+    assert {"countries", "ecb", "github", "hackernews", "usgs", "wikipedia", "dneonline", "uniprot"} <= set(
+        p.sources
+    )
+    assert len(p.sources) == 17
     usgs = p.sources["usgs"].streams["earthquakes"].spec
     assert isinstance(usgs.paginate, m.OffsetLimitPaginator)
     assert (usgs.paginate.start, usgs.paginate.offset_param) == (1, "offset")  # user + defaults

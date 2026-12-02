@@ -274,6 +274,8 @@ streams:
 | `report` | `steps: { create: {request…, extract: {id: id}}, poll: {request…, until: "status == 'DONE'", interval: 10s, timeout: 30m, fail_if: "status == 'FAILED'"}, download: {request: {url: "{{ steps.poll.url }}"}} }` |
 | child (any type) | `parent: { stream: stories, key: id, max_concurrency: 10, mode: separate }`, with `{{ parent.id }}` in the request |
 
+Report poll conditions (`until`, `fail_if`) test the status response. A field missing from it is undefined, not an error: it is false and unequal to anything, and `field is defined` tests for it. That matters when a status call redirects to the results once the job is done (UniProt's ID-mapping API does), so the last body has a different shape: `until: "jobStatus == 'FINISHED' or results is defined"`.
+
 ### 3.2 `paginate`
 | type | Keys | Stops when |
 |---|---|---|

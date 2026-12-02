@@ -80,6 +80,7 @@ class Recorder(httpx.AsyncBaseTransport):
         self.interactions: list[dict[str, Any]] = []
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        await request.aread()  # a followed redirect arrives with a streamed body; read it to record it
         response = await self.inner.handle_async_request(request)
         content = await response.aread()
         kind, body = _body_text(content)
