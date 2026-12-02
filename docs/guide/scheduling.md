@@ -72,6 +72,6 @@ due plan --json --capacity auto            # or --capacity memory=8GB,cpus=4
 
 ## Containers
 
-The [DUE image](install.md#with-docker) (`ghcr.io/abhishekmanjunatha/due`) runs anywhere containers run: Kubernetes CronJobs, ECS tasks (the EventBridge export), Cloud Run jobs (the Cloud Scheduler export) or Airflow's `DockerOperator` and `KubernetesPodOperator`. Mount or bake in the project and pass secrets as environment variables. With a memory limit on the container, `engine.memory: auto` uses it, so nothing needs tuning.
+The [DUE image](install.md#with-docker) (`ghcr.io/due-extractor/due`) runs anywhere containers run: Kubernetes CronJobs, ECS tasks (the EventBridge export), Cloud Run jobs (the Cloud Scheduler export) or Airflow's `DockerOperator` and `KubernetesPodOperator`. Mount or bake in the project and pass secrets as environment variables. With a memory limit on the container, `engine.memory: auto` uses it, so nothing needs tuning.
 
 Each container is its own machine as far as the shared rate limit goes. When several containers call the same API at once, give each a share of the rate, or limit them with an orchestrator pool.

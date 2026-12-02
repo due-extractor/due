@@ -102,9 +102,9 @@ def validate_cmd(
         detail = f"{res.sources} source(s), {res.streams} stream(s)" if res.ok else "invalid"
         out.print(f"{mark} profile [bold]{res.profile}[/bold]: {detail}")
     for issue in report.errors:
-        out.print(f"  [red]error[/red]   {issue.render()}")
+        out.print(f"  [red]error[/red]   {escape(issue.render())}")
     for issue in report.warnings:
-        out.print(f"  [yellow]warning[/yellow] {issue.render()}")
+        out.print(f"  [yellow]warning[/yellow] {escape(issue.render())}")
     failed = bool(report.errors) or (strict and bool(report.warnings))
     summary = f"{len(report.errors)} error(s), {len(report.warnings)} warning(s)"
     out.print(f"[red]✖ {summary}[/red]" if failed else f"[green]✔ valid[/green] ({summary})")
@@ -781,7 +781,7 @@ def run() -> None:
     except ConfigError as exc:
         for issue in exc.issues:
             label = "[red]error[/red]  " if issue.severity == "error" else "[yellow]warning[/yellow]"
-            err.print(f"{label} {issue.render()}")
+            err.print(f"{label} {escape(issue.render())}")
         sys.exit(ExitCode.CONFIG)
     except LimitExceeded as exc:
         err.print(f"[yellow]stopped[/yellow] {escape(str(exc))}")

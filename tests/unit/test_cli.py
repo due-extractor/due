@@ -45,6 +45,21 @@ def test_validate_reports_errors_with_exit_2(make_project: MakeProject) -> None:
     assert "unknown key 'pth'; did you mean 'path'?" in result.stdout
 
 
+def test_validate_explains_bad_names_and_keeps_brackets(make_project: MakeProject) -> None:
+    """A profile named `azure-sas` was reported as "should match pattern '^{0,62}$'": Rich took the
+    `[a-z]` parts of the pattern for markup. Issue text is printed literally now."""
+    project = "spec_version: 1\nname: t\nprofiles:\n  azure-sas: {}\n"
+    root = make_project(project, {"demo.yaml": MINIMAL_SOURCE.replace("name: demo", "name: Demo")})
+    result = runner.invoke(app, ["validate", "-C", str(root)])
+    assert result.exit_code == 2
+    assert "'azure-sas' is not a valid name: use lowercase letters, digits and underscores" in result.stdout
+    assert "'Demo' is not a valid name" in result.stdout
+    # A message we don't reword keeps its brackets (the project-name pattern also allows '-').
+    root = make_project("spec_version: 1\nname: T\n", {"demo.yaml": MINIMAL_SOURCE})
+    result = runner.invoke(app, ["validate", "-C", str(root)])
+    assert result.exit_code == 2 and "^[a-z][a-z0-9_-]{0,62}$" in result.stdout
+
+
 def test_validate_check_secrets_and_strict(
     make_project: MakeProject, monkeypatch: pytest.MonkeyPatch
 ) -> None:

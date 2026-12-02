@@ -36,6 +36,7 @@ _PROFILE_FORBIDDEN = {"spec_version", "name", "profiles", "default_profile", "so
 _INTEGRITY_CHECKS = ("reconcile_total", "min_records", "volume_collapse", "max_rejected_ratio")
 _TEMPLATED_KEYS = ("request", "graphql", "soap", "steps", "incremental")
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")  # same rule as models.Name
+_NAME_PATTERN = _NAME_RE.pattern
 
 
 @lru_cache(maxsize=1)
@@ -211,6 +212,11 @@ def _validation_issues(
                 msg += f" (allowed: {', '.join(allowed)})"
         elif err["type"] == "missing":
             msg = f"missing required key '{loc[-1]}'" if loc else msg
+        elif err["type"] == "string_pattern_mismatch" and err.get("ctx", {}).get("pattern") == _NAME_PATTERN:
+            msg = (
+                f"{err.get('input')!r} is not a valid name: "
+                "use lowercase letters, digits and underscores, starting with a letter"
+            )
         elif err["type"] == "union_tag_invalid":
             msg = f"unknown type {err.get('input', {}).get('type')!r}; {msg.split(';')[-1].strip()}"
         full = (*prefix, *loc)

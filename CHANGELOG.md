@@ -24,7 +24,7 @@ breaking spec changes only come with a new major version and a `due migrate` ste
 - **`engine.keyindex_max_rows` warning:** an oversized lookback index produces a run warning with the size and the current lookback.
 - **`due migrate`** (with `--check` for CI): upgrades spec files to the current `spec_version`, keeping comments. Today every v1 file is already current.
 - **Documentation site** (MkDocs): a user guide, the spec, field and CLI references, the design decisions and this changelog. Published to GitHub Pages with each release.
-- **Docker image** `ghcr.io/abhishekmanjunatha/due` (linux/amd64 and linux/arm64) with the cloud-ready extras, running as a non-root user, published with each release with a provenance attestation and an SBOM.
+- **Docker image** `ghcr.io/due-extractor/due` (linux/amd64 and linux/arm64) with the cloud-ready extras, running as a non-root user, published with each release with a provenance attestation and an SBOM.
 - **A first-run check** on Linux, Windows and macOS (install to first extraction, timed) gates every release.
 - **UniProt example connector:** a real asynchronous job API (create → poll → download), now part of the contract tests.
 - **Test tiers:** contract tests replaying recorded responses from every example connector, end-to-end tests of the real `due` executable, perf tests (1M records within a given memory budget, nightly), and a security scan (bandit, pip-audit) in CI.
@@ -41,6 +41,9 @@ breaking spec changes only come with a new major version and a `due migrate` ste
 - Peak memory for large Parquet loads on x86 Linux, through streaming Parquet/Avro writes and Arrow's system allocator.
 - A report poll condition that named a field missing from the response (for example once a status call redirects to the results) crashed with a template error, or with `is not none` counted as ready too early. In conditions, a missing field is now undefined: false, unequal to anything, and testable with `is defined`. A condition that still cannot be evaluated fails with a clear error naming it.
 - `due test record` crashed on a GET that redirected (the redirect's body had not been read).
+- **Stream lock on GCS and Azure** (found on real ADLS Gen2): taking the lock checked for the lock file and then wrote it, so runs on different machines could both take it (8 of 8 racing processes did). The lock and manifests are now a single conditional write on every object store, as they already were on S3.
+- **Azure Data Lake Gen2 lakes** (hierarchical namespace): folders emptied by a commit or prune stayed behind. Each later run reported every old staging folder as an "unfinished attempt", and could roll back a superseded attempt and delete its manifest. Emptied folders are now removed, and recovery leaves superseded attempts alone.
+- Validation messages containing square brackets lost them in the terminal (a name pattern showed as `'^{0,62}$'`). A bad name is now explained: use lowercase letters, digits and underscores, starting with a letter.
 
 ## [0.9.0] — 2026-11-28
 ### Added
@@ -64,8 +67,8 @@ First release on PyPI (`v0.3.0` was tagged but never published).
 - **Sources:** REST, GraphQL, SOAP, files, report APIs and child streams; 7 pagination styles; JSON, NDJSON, CSV, XML, Excel, Parquet, text and archive decoders; matrix partitions and incremental windows; `due preview`.
 - **Lake:** local, S3, GCS and ADLS; NDJSON, CSV, Parquet and Avro; a commit protocol with rerun guarantees G1–G7, deduplication, lease locks, delete detection, resume from checkpoints, `due backfill`, `due retry`, `due state` and `due prune`.
 
-[Unreleased]: https://github.com/abhishekmanjunatha/due/compare/v0.9.0...HEAD
-[0.9.0]: https://github.com/abhishekmanjunatha/due/compare/v0.7.0...v0.9.0
-[0.7.0]: https://github.com/abhishekmanjunatha/due/compare/v0.5.0...v0.7.0
-[0.5.0]: https://github.com/abhishekmanjunatha/due/compare/v0.3.1...v0.5.0
-[0.3.1]: https://github.com/abhishekmanjunatha/due/releases/tag/v0.3.1
+[Unreleased]: https://github.com/due-extractor/due/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/due-extractor/due/compare/v0.7.0...v0.9.0
+[0.7.0]: https://github.com/due-extractor/due/compare/v0.5.0...v0.7.0
+[0.5.0]: https://github.com/due-extractor/due/compare/v0.3.1...v0.5.0
+[0.3.1]: https://github.com/due-extractor/due/releases/tag/v0.3.1

@@ -255,7 +255,7 @@ internal:
     runs_dir: "_due/runs"
     runs_listed: 20                    # `due runs` default --limit
     openlineage_path: "/api/v1/lineage"
-    openlineage_producer: "https://github.com/abhishekmanjunatha/due"
+    openlineage_producer: "https://github.com/due-extractor/due"
     openlineage_schema: "https://openlineage.io/spec/2-0-2/OpenLineage.json#/definitions/RunEvent"
     openlineage_error_facet: "https://openlineage.io/spec/facets/1-0-1/ErrorMessageRunFacet.json"
     otel_service_name: "due"

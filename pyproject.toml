@@ -54,9 +54,10 @@ all = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/abhishekmanjunatha/due"
-Repository = "https://github.com/abhishekmanjunatha/due"
-Changelog = "https://github.com/abhishekmanjunatha/due/blob/main/docs/DUE_PLAN.md"
+Homepage = "https://due-extractor.github.io/due/"
+Documentation = "https://due-extractor.github.io/due/"
+Repository = "https://github.com/due-extractor/due"
+Changelog = "https://due-extractor.github.io/due/changelog/"
 
 [project.scripts]
 due = "due.cli.main:run"

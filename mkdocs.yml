@@ -5,6 +5,9 @@ site_name: DUE
 site_description: "Declarative Universal Extractor: extract from any API into your data lake, with no custom scripts."
 site_author: Abhishek Manjunatha
 copyright: DUE · by Abhishek Manjunatha · Apache-2.0
+site_url: https://due-extractor.github.io/due/
+repo_url: https://github.com/due-extractor/due
+repo_name: due-extractor/due
 docs_dir: docs
 strict: true
 

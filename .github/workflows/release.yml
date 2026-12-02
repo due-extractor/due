@@ -1,7 +1,7 @@
 # DUE release · by Abhishek Manjunatha
 # Publishes to PyPI with trusted publishing (OIDC): GitHub proves the workflow's identity to PyPI,
 # so no API token is stored anywhere. PyPI side: a (pending) publisher for project `due-extractor`,
-# repository abhishekmanjunatha/due, workflow `release.yml`, environment `pypi`.
+# repository due-extractor/due, workflow `release.yml`, environment `pypi`.
 name: Release
 
 on:

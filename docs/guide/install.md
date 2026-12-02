@@ -36,14 +36,14 @@ pip install due-extractor
 Each release is published as an image for `linux/amd64` and `linux/arm64`:
 
 ```console
-docker pull ghcr.io/abhishekmanjunatha/due:latest
-docker run --rm ghcr.io/abhishekmanjunatha/due --version
+docker pull ghcr.io/due-extractor/due:latest
+docker run --rm ghcr.io/due-extractor/due --version
 ```
 
 The image runs `due` as its entrypoint, in `/project`. Mount your project there, and pass your own user id so the files DUE writes are yours:
 
 ```console
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/project" ghcr.io/abhishekmanjunatha/due run
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/project" ghcr.io/due-extractor/due run
 ```
 
 - **Included:** Parquet, Avro, S3, GCS, Azure, `due query` (DuckDB), zstd, XML, Excel, HTTP/2, OpenTelemetry and the AWS, Google and Azure secret managers. Not included: the local UI and the OS keyring, which don't fit a container.

@@ -227,11 +227,13 @@ def recover(store: Store, layout: StreamLayout) -> tuple[list[str], dict[str, di
     for attempt in store.list_dir(f"{layout.meta}/staging"):
         manifest, _ = store.read_json(layout.manifest(attempt))
         if not isinstance(manifest, dict) or not isinstance(manifest.get("window"), dict):
+            had_files = bool(store.list_files(layout.staging(attempt)))
             store.delete(layout.manifest(attempt))
             store.remove_tree(layout.staging(attempt))
-            notes.append(f"removed unfinished attempt {attempt}")
+            if had_files or manifest is not None:  # an empty leftover folder is not an attempt
+                notes.append(f"removed unfinished attempt {attempt}")
             continue
-        if manifest.get("status") == "committed":  # crashed after commit, before cleanup
+        if manifest.get("status") in ("committed", "superseded"):  # crashed after commit, before cleanup
             store.remove_tree(layout.staging(attempt))
             continue
         if manifest.get("checkpoint") and not manifest.get("committing"):

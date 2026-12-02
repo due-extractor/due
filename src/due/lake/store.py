@@ -4,9 +4,11 @@
 * `FsspecStore` — s3://, gs://, abfs://, memory:// via fsspec (extras: s3, gcs, azure).
 
 A JSON object's *version* is the SHA-256 of its bytes. `put_if_match` re-reads and compares before
-writing; on S3 `put_if_absent` uses the native `If-None-Match: *` conditional create. The per-stream
-lease lock (ADR-006) serialises writers, so the compare-then-write window is never contended by DUE
-itself; native conditional updates on every backend are tracked for a later release.
+writing. `put_if_absent` (the lease lock, manifests) is a native conditional create on every object
+store: fsspec's `mode="create"` (S3 `If-None-Match: *`, GCS `ifGenerationMatch=0`, Azure Blob
+`If-None-Match: *`), so of several writers racing for one object exactly one wins. The per-stream lease
+lock (ADR-006) serialises writers, so the compare-then-write window of `put_if_match` is never contended
+by DUE itself; native conditional updates on every backend are tracked for a later release.
 """
 
 from __future__ import annotations
@@ -216,18 +218,18 @@ class FsspecStore(Store):
 
     def create_exclusive(self, rel: str, data: bytes) -> None:
         path = self._p(rel)
-        if self.protocol == "s3":  # native conditional create (S3 If-None-Match: *)
-            try:
-                self.fs.pipe_file(path, data, IfNoneMatch="*")
-            except Exception as exc:  # botocore surfaces 412 PreconditionFailed as an OSError subclass
-                if "PreconditionFailed" in str(exc) or "412" in str(exc):
-                    raise CommitConflict(f"{rel} already exists") from exc
-                raise
-            return
-        with self._memory_lock:
-            if self.fs.exists(path):
-                raise CommitConflict(f"{rel} already exists")
-            self.fs.pipe_file(path, data)
+        # A server-side conditional create (see the module docstring); an exists-check followed by a write
+        # is not atomic across processes: on real ADLS, up to 8 of 8 racing processes all "won" the lock.
+        lock = self._memory_lock if self.protocol == "memory" else contextlib.nullcontext()
+        try:
+            with lock:
+                self.fs.pipe_file(path, data, mode="create")
+        except FileExistsError as exc:
+            raise CommitConflict(f"{rel} already exists") from exc
+        except OSError as exc:  # older s3fs/botocore surface 412 PreconditionFailed as a plain OSError
+            if "PreconditionFailed" in str(exc) or "412" in str(exc):
+                raise CommitConflict(f"{rel} already exists") from exc
+            raise
 
     def exists(self, rel: str) -> bool:
         return bool(self.fs.exists(self._p(rel)))
@@ -262,6 +264,18 @@ class FsspecStore(Store):
             target = dst + path[len(src) :]
             self.fs.copy(self._p(path), self._p(target))  # server-side copy on S3/GCS/ADLS
             self.delete(path)
+        self._remove_dirs(src)
+
+    def remove_tree(self, prefix: str) -> None:
+        self._remove_dirs(prefix)
+
+    def _remove_dirs(self, prefix: str) -> None:
+        """Remove a tree, folders included. Stores with real folders (ADLS Gen2 with a hierarchical
+        namespace) keep emptied folders when only the files are deleted; left behind under
+        `_due/staging`, they looked like crashed attempts to every later run."""
+        with contextlib.suppress(FileNotFoundError):
+            self.fs.rm(self._p(prefix), recursive=True)
+        self.fs.invalidate_cache()
 
 
 def open_store(

@@ -103,6 +103,32 @@ Every record gets metadata columns: `_due_source`, `_due_stream`, `_due_partitio
 - `due query` reads only current attempts. The `<source>__<stream>__latest` view has one row per key: the newest by `_due_cursor`, then `_due_extracted_at`, without deleted keys. For full-refresh streams it's the newest snapshot.
 - Other engines (Spark, DuckDB, a warehouse) should read the attempts named by `_due/current/**.json`.
 
+### Cloud lakes
+
+| Lake | URL | Extra |
+|---|---|---|
+| Amazon S3 | `s3://bucket/prefix` | `s3` |
+| Google Cloud Storage | `gs://bucket/prefix` | `gcs` |
+| Azure Data Lake Gen2 / Blob Storage | `abfs://container/prefix` (also `abfss://`, `az://`) | `azure` |
+
+`storage_options` goes to the storage library (s3fs, gcsfs, adlfs) unchanged. Without credentials there, each one uses its cloud's usual chain: AWS profiles, environment variables and instance or task roles; Google application default credentials and workload identity; for Azure, `az login`, managed identity, or a service principal in `AZURE_CLIENT_ID` / `AZURE_TENANT_ID` / `AZURE_CLIENT_SECRET`. Azure always needs the storage account name:
+
+```yaml
+profiles:
+  azure:
+    destination:
+      url: "abfs://lake/raw"
+      format: parquet
+      storage_options: { account_name: "mylakeaccount" }    # signs in with az login / managed identity
+  azure_ci:
+    destination:
+      url: "abfs://lake/raw"
+      format: parquet
+      storage_options: { account_name: "mylakeaccount", sas_token: "${AZURE_LAKE_SAS}" }
+```
+
+Your identity needs read and write access to the data (on Azure, the *Storage Blob Data Contributor* role; owning the subscription isn't enough). The stream lock and manifests use the store's own conditional create (`If-None-Match` on S3 and Azure, a generation check on GCS), so runs on different machines or containers never load the same stream at once.
+
 ## Exit codes
 
 | Code | Meaning |

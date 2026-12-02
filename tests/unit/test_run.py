@@ -266,6 +266,33 @@ def test_recovery_removes_orphans_and_rolls_state_forward(make_project: Any) -> 
     assert rolled["windows"][first.units[0].window]["attempt"] == first.units[0].attempt
 
 
+def test_recovery_on_a_store_with_real_folders() -> None:
+    """Found on real ADLS Gen2: deleting a tree's files left its folders. Every later run then
+    "removed" each old staging folder again, and rolled back a *superseded* attempt, deleting its
+    manifest (run history). The in-memory filesystem keeps explicit folders the same way."""
+    import uuid
+
+    from due.lake.store import FsspecStore
+
+    url = f"memory://real-folders-{uuid.uuid4().hex}"
+    s, L = FsspecStore(url), StreamLayout("demo", "items")
+    window = {"id": "full@2026-12-02"}
+    pointer = {"attempt": "NEW", "window": window["id"], "path": "demo/items/data/att=NEW"}
+    s.put_if_absent(L.pointer(None, window["id"]), pointer)
+    s.put_if_absent(L.manifest("OLD"), {"status": "superseded", "window": window, "path": "x/att=OLD"})
+    s.fs.makedirs(s._p(L.staging("OLD")), exist_ok=True)  # an emptied folder outliving its files
+    s.fs.makedirs(s._p(L.staging("PRUNED")), exist_ok=True)  # its manifest pruned long ago
+    s.write_bytes(f"{L.staging('TREE')}/a/part-00000.ndjson", b"{}")
+    s.remove_tree(L.staging("TREE"))
+    assert "TREE" not in s.list_dir(f"{L.meta}/staging")  # the folder goes with its files
+
+    notes, _ = recover(s, L)
+    assert notes == []  # neither leftover is reported as a crashed attempt
+    assert s.read_json(L.manifest("OLD"))[0]["status"] == "superseded"  # history kept
+    assert s.list_dir(f"{L.meta}/staging") == []  # and the leftovers are gone for good
+    assert recover(s, L)[0] == []
+
+
 def test_lock_skip_wait_stale_and_renew(tmp_path: Path) -> None:
     store, clock = LocalStore(tmp_path), FakeClock()
     a = LeaseLock(store, "s/_due/lock.json", "run-a", timedelta(minutes=15), clock)

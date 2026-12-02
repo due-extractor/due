@@ -36,7 +36,7 @@ LABEL org.opencontainers.image.title="DUE" \
       org.opencontainers.image.description="Declarative Universal Extractor: extract from any API into your data lake" \
       org.opencontainers.image.authors="Abhishek Manjunatha" \
       org.opencontainers.image.licenses="Apache-2.0" \
-      org.opencontainers.image.source="https://github.com/abhishekmanjunatha/due" \
+      org.opencontainers.image.source="https://github.com/due-extractor/due" \
       org.opencontainers.image.version="${VERSION}"
 RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin due
 COPY --from=build /opt/due /opt/due

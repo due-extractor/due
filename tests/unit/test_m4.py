@@ -106,6 +106,41 @@ def test_store_basics_both_backends(tmp_path: Path) -> None:
         assert s.describe("k").endswith("/k")
 
 
+def test_object_store_create_is_a_server_side_conditional_create() -> None:
+    """put_if_absent must be one conditional write (fsspec mode="create"), never exists-then-write.
+
+    Found on real ADLS: with an exists-check first, up to 8 of 8 racing processes took the same lock.
+    The fake store answers `exists` with False, like a racing writer that hasn't landed yet.
+    """
+    from due.errors import CommitConflict
+
+    calls: list[dict[str, Any]] = []
+
+    class RacingFS:
+        def exists(self, path: str) -> bool:
+            return False
+
+        def pipe_file(self, path: str, data: bytes, **kw: Any) -> None:
+            calls.append(kw)
+            if kw.get("mode") == "create":
+                raise FileExistsError(path)  # the object store refuses: another writer got there first
+
+    s = FsspecStore(f"memory://race-{uuid.uuid4().hex}")
+    for protocol in ("abfs", "gs", "s3"):
+        s.fs, s.protocol = RacingFS(), protocol
+        with pytest.raises(CommitConflict):
+            s.put_if_absent("_due/lock.json", {"owner": "b"})
+    assert calls == [{"mode": "create"}] * 3
+
+    class OldS3(RacingFS):  # older s3fs/botocore: a bare OSError naming the 412
+        def pipe_file(self, path: str, data: bytes, **kw: Any) -> None:
+            raise OSError("An error occurred (PreconditionFailed) when calling the PutObject operation")
+
+    s.fs, s.protocol = OldS3(), "s3"
+    with pytest.raises(CommitConflict):
+        s.put_if_absent("_due/lock.json", {"owner": "b"})
+
+
 # ---------------------------------------------------------------- formats end to end
 
 
