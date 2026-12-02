@@ -1,0 +1,9 @@
+# Only what the image build needs (an allow-list): never the lake, keys, .env or the virtual environment.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!src/
+**/__pycache__
+**/*.pyc

@@ -3,7 +3,7 @@
 
 **Declarative Universal Extractor.** Extract from any API and land it in your data lake, with no custom scripts. DUE handles REST, GraphQL, XML/SOAP, files and report APIs, plus auth, pagination, rate limits, retries, safe incremental loads and deduplication. Records land unchanged in local storage, S3, GCS or ADLS. It is EL only: transformation belongs downstream.
 
-> **Status: 0.9 is on PyPI (`due-extractor`), and 1.0 is in progress.** M1–M8 are released. M9 (resource-aware execution) and the 1.0 hardening are on `main`. Spec v1 is final. Still to do for 1.0: the Docker image and cloud end-to-end tests. The plan and SDLC roadmap are in [docs/DUE_PLAN.md](docs/DUE_PLAN.md).
+> **Status: 0.9 is on PyPI (`due-extractor`), and 1.0 is in progress.** M1–M8 are released. M9 (resource-aware execution) and the 1.0 hardening are on `main`. Spec v1 is final. Still to do for 1.0: the cloud end-to-end tests. The plan and SDLC roadmap are in [docs/DUE_PLAN.md](docs/DUE_PLAN.md).
 
 ## Documentation
 The user guide lives in [docs/guide/](docs/guide/) and is published as a site with each release. Build or preview it locally:
@@ -101,6 +101,11 @@ pipx install "due-extractor[parquet]"     # or: uv tool install due-extractor
 due --version
 ```
 The PyPI package is `due-extractor`; the command and the Python import are both `due`.
+
+Or with Docker (from 1.0), the project mounted at `/project`:
+```console
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/project" ghcr.io/abhishekmanjunatha/due run
+```
 
 ## Try it
 ```powershell

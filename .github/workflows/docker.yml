@@ -1,0 +1,93 @@
+# DUE container image · by Abhishek Manjunatha
+# Every push and pull request that touches the image builds it (linux/amd64) and runs tools/docker_smoke.sh.
+# A release (release.yml, after PyPI) publishes linux/amd64 + linux/arm64 to ghcr.io/<owner>/due with the
+# version tags, `latest`, a provenance attestation and an SBOM. Also startable by hand.
+name: Docker
+
+on:
+  push:
+    branches: [main]
+    paths: [Dockerfile, .dockerignore, pyproject.toml, uv.lock, "src/**", tools/docker_smoke.sh, .github/workflows/docker.yml]
+  pull_request:
+    paths: [Dockerfile, .dockerignore, pyproject.toml, uv.lock, "src/**", tools/docker_smoke.sh, .github/workflows/docker.yml]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to ghcr.io (amd64 + arm64)
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref to build (default the triggering commit)
+        type: string
+        default: ""
+      publish:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: build and smoke-test (amd64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          load: true
+          tags: due:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test (init, run, rerun, query, memory limit; as a non-root caller)
+        run: bash tools/docker_smoke.sh due:ci
+
+  publish:
+    name: publish to ghcr.io (amd64 + arm64)
+    needs: test
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - name: Version from pyproject.toml
+        id: version
+        run: echo "version=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v4.4.0
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/due
+          tags: |
+            type=raw,value=${{ steps.version.outputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ steps.version.outputs.version }}
+            type=raw,value=latest
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ steps.version.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha

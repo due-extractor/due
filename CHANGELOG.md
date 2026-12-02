@@ -24,6 +24,7 @@ breaking spec changes only come with a new major version and a `due migrate` ste
 - **`engine.keyindex_max_rows` warning:** an oversized lookback index produces a run warning with the size and the current lookback.
 - **`due migrate`** (with `--check` for CI): upgrades spec files to the current `spec_version`, keeping comments. Today every v1 file is already current.
 - **Documentation site** (MkDocs): a user guide, the spec, field and CLI references, the design decisions and this changelog. Published to GitHub Pages with each release.
+- **Docker image** `ghcr.io/abhishekmanjunatha/due` (linux/amd64 and linux/arm64) with the cloud-ready extras, running as a non-root user, published with each release with a provenance attestation and an SBOM.
 - **A first-run check** on Linux, Windows and macOS (install to first extraction, timed) gates every release.
 - **UniProt example connector:** a real asynchronous job API (create → poll → download), now part of the contract tests.
 - **Test tiers:** contract tests replaying recorded responses from every example connector, end-to-end tests of the real `due` executable, perf tests (1M records within a given memory budget, nightly), and a security scan (bandit, pip-audit) in CI.

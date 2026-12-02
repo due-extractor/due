@@ -31,6 +31,27 @@ python -m venv .venv
 pip install due-extractor
 ```
 
+## With Docker
+
+Each release is published as an image for `linux/amd64` and `linux/arm64`:
+
+```console
+docker pull ghcr.io/abhishekmanjunatha/due:latest
+docker run --rm ghcr.io/abhishekmanjunatha/due --version
+```
+
+The image runs `due` as its entrypoint, in `/project`. Mount your project there, and pass your own user id so the files DUE writes are yours:
+
+```console
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/project" ghcr.io/abhishekmanjunatha/due run
+```
+
+- **Included:** Parquet, Avro, S3, GCS, Azure, `due query` (DuckDB), zstd, XML, Excel, HTTP/2, OpenTelemetry and the AWS, Google and Azure secret managers. Not included: the local UI and the OS keyring, which don't fit a container.
+- **Secrets** come from the environment (`-e GITHUB_TOKEN`, `--env-file .env`) or a cloud secret manager.
+- **Memory:** with a container memory limit (`--memory 1g`, a Kubernetes limit), DUE uses it as its memory budget automatically.
+- **Tags:** the exact version (`1.0.0`), the minor version (`1.0`) and `latest`. Pin the exact version in production.
+- The image is about 800 MB, mostly pyarrow, DuckDB and the cloud SDKs. For a smaller one, build your own from the Dockerfile with fewer extras: `docker build --build-arg EXTRAS="parquet s3" -t due .`
+
 ## Extras
 
 The core is small on purpose (ADR-009). Features with heavy dependencies are extras you add when you need them:
