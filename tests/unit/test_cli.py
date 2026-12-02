@@ -154,3 +154,16 @@ def test_piped_output_with_legacy_encoding_does_not_crash(connectors_dir: Path) 
     )
     assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
     assert "✔" in proc.stdout.decode("utf-8")
+
+
+def test_generated_cli_reference_is_up_to_date() -> None:
+    from due.cli.reference import render_markdown
+
+    doc = REPO_ROOT / "docs" / "reference" / "cli.md"
+    text = render_markdown()
+    assert doc.exists() and doc.read_text(encoding="utf-8") == text, (
+        "docs/reference/cli.md is stale; regenerate with `python tools/gen_cli_reference.py`"
+    )
+    for name in ("run", "schedule export", "init", "query", "migrate"):  # every command is documented
+        assert f"## `{name}`" in text
+    assert "WindowsPath" not in text and "<class" not in text  # defaults and types are platform-neutral

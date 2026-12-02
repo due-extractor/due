@@ -1,0 +1,92 @@
+# DUE docs site · by Abhishek Manjunatha
+# Build: uv run --group docs mkdocs build --strict   ·   Preview: uv run --group docs mkdocs serve
+# Published to GitHub Pages by .github/workflows/docs.yml on a release (or by hand); every push only builds it.
+site_name: DUE
+site_description: "Declarative Universal Extractor: extract from any API into your data lake, with no custom scripts."
+site_author: Abhishek Manjunatha
+copyright: DUE · by Abhishek Manjunatha · Apache-2.0
+docs_dir: docs
+strict: true
+
+# Internal working documents stay in the repository only. Links to them from published pages are
+# turned into plain text by tools/docs_hooks.py.
+exclude_docs: |
+  DUE_PLAN.md
+  design/HLD.md
+  design/LLD.md
+  design/REVIEW_LOG.md
+  design/UI_WIREFRAMES.md
+  experiments/
+
+hooks:
+  - tools/docs_hooks.py
+
+validation:
+  omitted_files: info
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - content.code.copy
+    - search.highlight
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      toggle: { icon: material/weather-night, name: Dark mode }
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      toggle: { icon: material/weather-sunny, name: Light mode }
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc: { permalink: true }
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight: { anchor_linenums: true }
+  - pymdownx.inlinehilite
+  - pymdownx.snippets: { base_path: ["."], check_paths: true }
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - Install: guide/install.md
+      - Your first project: guide/first-project.md
+  - Guides:
+      - Concepts: guide/concepts.md
+      - Describing an API: guide/sources.md
+      - Incremental loads: guide/incremental.md
+      - Reliability: guide/reliability.md
+      - Integrity and PII: guide/data-quality.md
+      - Running and operating: guide/operations.md
+      - Scheduling and resources: guide/scheduling.md
+      - The local UI: guide/ui.md
+      - Limitations: guide/limitations.md
+  - Reference:
+      - CLI: reference/cli.md
+      - Spec v1: design/SPEC_V1.md
+      - Field reference: design/SPEC_V1_FIELDS.md
+      - Changelog: changelog.md
+  - Design decisions:
+      - Overview: adr/README.md
+      - ADR-001 Declarative spec: adr/ADR-001-declarative-spec.md
+      - ADR-002 Commit protocol: adr/ADR-002-commit-protocol.md
+      - ADR-003 Streaming: adr/ADR-003-streaming.md
+      - ADR-004 Async I/O: adr/ADR-004-async-io.md
+      - ADR-005 fsspec storage: adr/ADR-005-fsspec-storage.md
+      - ADR-006 State in the lake: adr/ADR-006-state-in-lake.md
+      - ADR-007 Immutable raw zone: adr/ADR-007-immutable-raw-zone.md
+      - ADR-008 UI as a thin editor: adr/ADR-008-ui-thin-editor.md
+      - ADR-009 Small core, extras: adr/ADR-009-small-core-extras.md
+      - ADR-010 Delegated scheduling: adr/ADR-010-delegated-scheduling.md
+      - ADR-011 No hard-coding: adr/ADR-011-no-hardcoding.md
+      - ADR-012 Resource-aware execution: adr/ADR-012-resource-aware-execution.md

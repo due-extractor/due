@@ -81,6 +81,13 @@ dev = [
     "uvicorn>=0.30",
     "ruamel.yaml>=0.18",
 ]
+# The docs site (mkdocs.yml). Pinned: the theme moves fast and releases must be 2 weeks old.
+docs = ["mkdocs==1.6.1", "mkdocs-material==9.8.1"]
+
+[tool.uv]
+# Dependencies must have been released at least 2 weeks before they are adopted. These docs-site
+# dependencies had newer releases when the site was added (2026-12-02); move the date on to upgrade.
+exclude-newer-package = { babel = "2026-11-18T00:00:00Z", backrefs = "2026-11-18T00:00:00Z", markdown = "2026-11-18T00:00:00Z", platformdirs = "2026-11-18T00:00:00Z", pymdown-extensions = "2026-11-18T00:00:00Z", watchdog = "2026-11-18T00:00:00Z" }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/due"]

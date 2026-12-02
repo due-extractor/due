@@ -1,0 +1,71 @@
+# DUE docs site · by Abhishek Manjunatha
+# Builds the MkDocs site strictly (a broken link or a missing page fails) on every push and pull request.
+# Publishes it to GitHub Pages only when a release calls it (release.yml, after PyPI) or when started by hand
+# from the Actions page. Pages must be enabled once: Settings → Pages → Source: GitHub Actions.
+name: Docs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Publish the site to GitHub Pages
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref to build (default the triggering commit)
+        type: string
+        default: ""
+      deploy:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NO_MKDOCS_2_WARNING: "1"
+
+jobs:
+  build:
+    name: build (strict)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install the docs tools (locked)
+        run: uv sync --locked --only-group docs
+      - name: Build
+        run: uv run --no-sync mkdocs build --strict
+      - if: inputs.deploy
+        uses: actions/upload-pages-artifact@v5.0.0
+        with:
+          path: site
+
+  deploy:
+    name: publish to GitHub Pages
+    needs: build
+    if: inputs.deploy
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5.0.1

@@ -3,7 +3,14 @@
 
 **Declarative Universal Extractor.** Extract from any API and land it in your data lake, with no custom scripts. DUE handles REST, GraphQL, XML/SOAP, files and report APIs, plus auth, pagination, rate limits, retries, safe incremental loads and deduplication. Records land unchanged in local storage, S3, GCS or ADLS. It is EL only: transformation belongs downstream.
 
-> **Status: 0.9 is on PyPI (`due-extractor`), and 1.0 is in progress.** M1–M8 are released. M9 (resource-aware execution) and the 1.0 hardening are on `main`. Spec v1 is final. Still to do for 1.0: the docs site, the Docker image and cloud end-to-end tests. The plan and SDLC roadmap are in [docs/DUE_PLAN.md](docs/DUE_PLAN.md).
+> **Status: 0.9 is on PyPI (`due-extractor`), and 1.0 is in progress.** M1–M8 are released. M9 (resource-aware execution) and the 1.0 hardening are on `main`. Spec v1 is final. Still to do for 1.0: the Docker image and cloud end-to-end tests. The plan and SDLC roadmap are in [docs/DUE_PLAN.md](docs/DUE_PLAN.md).
+
+## Documentation
+The user guide lives in [docs/guide/](docs/guide/) and is published as a site with each release. Build or preview it locally:
+```powershell
+uv run --group docs mkdocs serve      # http://127.0.0.1:8000
+uv run --group docs mkdocs build --strict
+```
 
 ## Design (Phase 2 approved · spec v1 frozen)
 - [High-level design](docs/design/HLD.md) · [Low-level design](docs/design/LLD.md) · [Spec v1 reference](docs/design/SPEC_V1.md)
