@@ -509,7 +509,8 @@ Every pre-release is published to PyPI and tagged on GitHub. Each one runs Phase
   - ~~**M9, resource-aware execution** (Change 9)~~ ✅ all six stages done and validated on Airflow (2026-12-01);
   - ~~the `keyindex_max_rows` warning (LLD §4.4) and `retry.stream_attempts`~~ ✅ built 2026-12-02. These were settings that existed in the spec but had never been built (`run.max_concurrency` was the third; M9 stage 3 built it). A unit that fails transiently now gets another whole attempt, resuming from its checkpoint, and an oversized lookback index produces a warning with advice;
   - real S3 and ADLS e2e;
-  - the 5-minute first-run check on all three OSes;
+  - ~~the 5-minute first-run check on all three OSes~~ ✅ built 2026-12-02. `tools/first_run.py` replays a new user's path on a fresh environment: install the wheel with pip (dependencies from PyPI), `due init --from-url` on a public API, validate, preview, then run, and check the summary. Budgets: install ≤ 30 s (NFR1) and the whole path ≤ 5 min (NFR5). The `First run` workflow gates every release on Linux, Windows and macOS, runs nightly on Linux, and can be started by hand.
+    - Measured 2026-12-02: the ARM Linux test VM took 16.6 s in all (10 s install), with 208 records landed. This Windows PC took 120 s in all, but its install took 103 s, over the 30 s budget. The same wheel installs in 10 s on Linux, so the likely cause is the PC's real-time file scanning, not DUE. GitHub's Windows runner gives the clean-machine number;
   - a recorded test of the report-poll source;
   - the docs site and Docker image;
   - ~~the spec freeze and `due migrate`~~ ✅ 2026-12-02 (Change 10), with the CHANGELOG;

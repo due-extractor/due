@@ -1,5 +1,6 @@
 # DUE live tests · by Abhishek Manjunatha
-# Real public APIs and the performance budget (plan §7). Nightly and on demand; never blocks pull requests.
+# Real public APIs, the performance budget (plan §7) and the first-run check on Linux.
+# Nightly and on demand; never blocks pull requests.
 name: Live
 
 on:
@@ -34,3 +35,9 @@ jobs:
       - run: uv sync --locked --group dev
       - name: 1M records within the memory budget (256 MB and 1 GB; NDJSON, Parquet, incremental)
         run: uv run pytest -m perf -v -s
+
+  first-run:
+    name: first run (Linux)
+    uses: ./.github/workflows/first-run.yml
+    with:
+      os: '["ubuntu-latest"]'

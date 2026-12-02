@@ -125,6 +125,7 @@ uv run pytest --cov            # unit + contract + e2e tiers (offline)
 uv run pytest -m live          # real public APIs and httpbin chaos tests; nightly in CI
 uv run pytest -m perf          # 1M records within a given memory budget, 256 MB and 1 GB (minutes per case); nightly in CI
 uvx bandit@1.9.4 -c pyproject.toml -r src   # static security scan (also a CI job, with pip-audit)
+uv build --wheel -o dist; uv run python tools/first_run.py --wheel (Get-Item dist/*.whl)   # new-user path, timed (NFR5)
 ```
 CI runs the same gates on Windows, macOS and Linux with Python 3.12 and 3.14 ([ci.yml](.github/workflows/ci.yml)).
 

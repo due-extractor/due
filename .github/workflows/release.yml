@@ -56,9 +56,15 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  first-run:
+    name: First run on all three OSes (NFR5)
+    uses: ./.github/workflows/first-run.yml
+    with:
+      ref: ${{ inputs.tag || github.ref }}
+
   publish:
     name: Publish to PyPI
-    needs: build
+    needs: [build, first-run]
     runs-on: ubuntu-latest
     environment:
       name: pypi

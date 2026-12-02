@@ -1,0 +1,47 @@
+# DUE first-run check · by Abhishek Manjunatha
+# NFR5 / NFR1: a fresh environment, `pip install` of the wheel from PyPI's dependencies, then
+# `due init --from-url` → validate → preview → run against a public API, timed (tools/first_run.py).
+# Gates every release on all three OSes; nightly on Linux; and on demand from the Actions page.
+name: First run
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: JSON list of runners
+        type: string
+        default: '["ubuntu-latest", "windows-latest", "macos-latest"]'
+      ref:
+        description: Git ref to build (default the triggering commit)
+        type: string
+        default: ""
+  workflow_dispatch:
+    inputs:
+      os:
+        description: JSON list of runners
+        type: string
+        default: '["ubuntu-latest", "windows-latest", "macos-latest"]'
+
+permissions:
+  contents: read
+
+jobs:
+  first-run:
+    name: first run · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.os) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          python-version: "3.12"
+      - name: Build the wheel
+        run: uv build --wheel -o dist
+      - name: Install from scratch, then init, validate, preview and run a public API
+        shell: bash
+        run: uv run --no-project python tools/first_run.py --wheel dist/*.whl
