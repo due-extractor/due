@@ -32,7 +32,9 @@ n="$(run query "SELECT count(*) - count(DISTINCT id) AS dup FROM $VIEW" -C demo 
 [ "$(find "$work/demo" -not -user "$(id -u)" | wc -l)" = "0" ] || { echo "files not owned by the caller"; exit 1; }
 
 echo "== container memory limit becomes the budget"
-docker run --rm --memory 300m --user "$(id -u):$(id -g)" -v "$work:/project" "$IMAGE" run -C demo \
-  | grep -q "of 300 MB budget (container limit" || { echo "memory limit not detected"; exit 1; }
+# Capture first: `docker run … | grep -q` lets grep exit at the first match, and with pipefail the broken
+# pipe on docker's side failed this check even when the line was there (CI, 2026-12-03).
+out="$(docker run --rm --memory 300m --user "$(id -u):$(id -g)" -v "$work:/project" "$IMAGE" run -C demo)"
+grep -q "of 300 MB budget (container limit" <<<"$out" || { echo "memory limit not detected"; exit 1; }
 
 echo "smoke test passed: $IMAGE"
