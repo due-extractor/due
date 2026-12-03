@@ -18,7 +18,7 @@ What DUE deliberately doesn't do, and what it doesn't do yet.
 - **Memory budget on macOS** is advisory, because macOS doesn't report current memory use. Peaks are still recorded.
 - **Poison-page skipping** only works with `none`, `page_number`, `offset_limit` and `time_window` paging. Cursor, next-URL, Link-header and hook paging take the next request from the page itself.
 - **Resuming a half-loaded window** works for REST, GraphQL, SOAP and file streams. Child streams and `time_window` paging start the window again.
-- **Cloud storage** goes through fsspec (S3, GCS, Azure). End-to-end tests against real S3 and Azure accounts are still to come.
+- **Cloud storage** goes through fsspec (S3, GCS, Azure). Azure Data Lake Gen2 was tested end to end on a real account for 1.0, and GCS on a real bucket in 0.3. S3 is covered by unit tests and shares their code path; a test against real S3 is still to come.
 - **No stable Python API.** Use the CLI, or call it from Python with `subprocess`. Its exit codes, the run summary JSON and the lake layout are the stable interface.
 - **The UI wizard** sets up no auth, API key, bearer and basic auth only. Use YAML for OAuth2, login chains and hooks.
 

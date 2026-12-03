@@ -8,7 +8,7 @@ All notable changes to DUE (`due-extractor` on PyPI). The format follows
 v1 design freeze (2026-11-27) were additive, so no existing project needs changes. From 1.0,
 breaking spec changes only come with a new major version and a `due migrate` step.
 
-## [Unreleased] — 1.0.0
+## [1.0.0] — 2026-12-03
 
 ### Added
 - **Resource-aware execution (M9, ADR-012):**
@@ -67,7 +67,7 @@ First release on PyPI (`v0.3.0` was tagged but never published).
 - **Sources:** REST, GraphQL, SOAP, files, report APIs and child streams; 7 pagination styles; JSON, NDJSON, CSV, XML, Excel, Parquet, text and archive decoders; matrix partitions and incremental windows; `due preview`.
 - **Lake:** local, S3, GCS and ADLS; NDJSON, CSV, Parquet and Avro; a commit protocol with rerun guarantees G1–G7, deduplication, lease locks, delete detection, resume from checkpoints, `due backfill`, `due retry`, `due state` and `due prune`.
 
-[Unreleased]: https://github.com/due-extractor/due/compare/v0.9.0...HEAD
+[1.0.0]: https://github.com/due-extractor/due/compare/v0.9.0...v1.0.0
 [0.9.0]: https://github.com/due-extractor/due/compare/v0.7.0...v0.9.0
 [0.7.0]: https://github.com/due-extractor/due/compare/v0.5.0...v0.7.0
 [0.5.0]: https://github.com/due-extractor/due/compare/v0.3.1...v0.5.0

@@ -3,7 +3,7 @@
 
 **Declarative Universal Extractor.** Extract from any API and land it in your data lake, with no custom scripts. DUE handles REST, GraphQL, XML/SOAP, files and report APIs, plus auth, pagination, rate limits, retries, safe incremental loads and deduplication. Records land unchanged in local storage, S3, GCS or ADLS. It is EL only: transformation belongs downstream.
 
-> **Status: 0.9 is on PyPI (`due-extractor`), and 1.0 is in progress.** M1–M8 are released. M9 (resource-aware execution) and the 1.0 hardening are on `main`. Spec v1 is final. Still to do for 1.0: the release itself (Azure Data Lake is now tested end to end; the real S3 test waits for an AWS account). The plan and SDLC roadmap are in [docs/DUE_PLAN.md](docs/DUE_PLAN.md).
+> **Status: 1.0 is released** on PyPI (`due-extractor`) and as a Docker image (`ghcr.io/due-extractor/due`). Spec v1 is frozen: breaking changes only come with a new major version. Documentation: **https://due-extractor.github.io/due/**. The plan and SDLC roadmap are in [docs/DUE_PLAN.md](docs/DUE_PLAN.md).
 
 ## Documentation
 The user guide lives in [docs/guide/](docs/guide/) and is published with each release at **https://due-extractor.github.io/due/**. Build or preview it locally:
